@@ -129,6 +129,13 @@ Three targets share one engine:
   margin), and per-operation toolpath caching keyed on the operation's JSON (`opKey`). If you add a
   `Job`-level field that affects geometry, add it to `makeContextKey`. `SimRunner` drives the animated
   simulation.
+- Model change detection: `Job.modelSource` (`ModelSource`, ModelSource.swift in CAMCore: path, bookmark, size/date
+  stamp, SHA-256, a dismissed hash) records the STL a model was imported from. `ModelSourceWatcher` (one per
+  `ProjectModel`) watches the file and its folder (DispatchSource) and re-checks on app activation, hashes only when
+  size/date change, waits for a settled, complete, parseable file, then sets `ProjectModel.sourceChange` (the Update /
+  Keep alert in ContentView). `PendingImports.open` routes an STL that is an open project's source to that project
+  (`ProjectModel.project(forSourceSTL:)`) instead of a new one: the FreeCAD macro's `open -b` relies on it.
+  `modelSource` never goes into cache keys, and the job sink ignores it.
 - `ToolLibraryStore` persists the tool library to `~/Library/Application Support/SwarfPath/tools.json`.
   Operations embed a copy of their `Tool`; open projects pick up library edits, but each operation keeps its
   own feeds.

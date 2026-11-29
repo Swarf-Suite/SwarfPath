@@ -433,6 +433,9 @@ public struct Job: Codable, Sendable, Equatable {
     }
     /// The flip setup in force, or nil for a one-sided job.
     public var activeFlip: FlipSetup? { flip?.enabled == true ? flip : nil }
+    /// The STL the model was imported from, watched for changes. Optional so projects saved before it existed still
+    /// open (they just aren't watched). It doesn't affect toolpaths, so it is left out of every cache key.
+    public var modelSource: ModelSource? = nil
 
     public init() {}
 }

@@ -107,6 +107,10 @@ struct SwarfCommands: Commands {
             Button("Pick Face to Lay on Bed") { model?.mode = .faceDown }.keyboardShortcut("d", modifiers: [.command, .option])
             Button("Reset Orientation") { model?.resetOrientation() }
             Divider()
+            Button("Reload Model from Source") { model?.reloadFromSource() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(model?.job.modelSource == nil)
+            Divider()
             Button("Draw Keep-out Region") { model?.mode = .drawKeepOut }.keyboardShortcut("k", modifiers: [.command, .option])
             Button("Draw Machining Area") { model?.mode = .drawArea }.keyboardShortcut("a", modifiers: [.command, .option])
         }

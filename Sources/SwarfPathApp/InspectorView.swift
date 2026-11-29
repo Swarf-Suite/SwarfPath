@@ -87,7 +87,25 @@ struct ModelInspector: View {
                             .foregroundStyle(d.isWatertight ? .green : .orange)
                     }
                 }
-                Button("Replace Model…") { model.presentImport() }
+                if let src = model.job.modelSource {
+                    LabeledContent("Source") {
+                        Label(src.fileName, systemImage: model.sourceMissing ? "exclamationmark.triangle" : "doc")
+                            .foregroundStyle(model.sourceMissing ? .orange : .secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    .help(model.sourceMissing ? "\(src.path) is missing. The model in this project is kept."
+                          : "\(src.path)\nWatched: when this file changes, SwarfPath offers to update the model.")
+                }
+                HStack {
+                    Button("Replace Model…") { model.presentImport() }
+                    if let src = model.job.modelSource {
+                        Button { model.reloadFromSource() } label: { Image(systemName: "arrow.clockwise") }
+                            .help("Reload from Source: check \(src.fileName) now and offer its newer version (⌥⌘R)")
+                        Button { NSWorkspace.shared.activateFileViewerSelecting([src.url]) } label: { Image(systemName: "folder") }
+                            .help("Show \(src.fileName) in Finder")
+                            .disabled(model.sourceMissing)
+                    }
+                }
             }
             Section {
                 HStack {

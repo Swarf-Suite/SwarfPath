@@ -133,6 +133,18 @@ open build/SwarfPath.app</pre>
   </ol>
   <div class="tip">A <b>Not watertight</b> warning in the status bar is usually fine. SwarfPath works from a height map, so small holes in the mesh don't matter. Check the 3D view for missing faces all the same.</div>
 
+  <h3>When the STL changes</h3>
+  <p>A project remembers the STL its model came from (shown as <b>Source</b> under <b>Model</b>) and watches it while the
+    window is open. Export again to the same file from your CAD program and SwarfPath notices, waits until the file is
+    completely written, and asks: <b>Update to New Model</b> swaps in the new shape and keeps your orientation, stock, work
+    zero, regions and operations, then recalculates (⌘Z undoes it); <b>Keep Current Model</b> leaves the project as it is,
+    and that version isn't offered again. If the file is deleted, the project keeps its model and picks the file up again if
+    it comes back. <b>Model ▸ Reload Model from Source</b> (⌥⌘R) checks straight away. Opening the same STL again (from
+    Finder or your CAD program) brings its project forward instead of starting a new one. SwarfPath only ever reads the STL.</p>
+  <div class="tip">Designing in FreeCAD? The <b>SwarfPath for FreeCAD</b> macro exports the selected body straight into
+    SwarfPath, always to the same file, so each re-export after a design change offers itself as an update to the open
+    project.</div>
+
   <h2 style="margin-top:16pt">5 · Stock, material and work zero</h2>
   <p>Select <b>Stock &amp; Work Zero</b> in the sidebar.</p>
   <ul>
@@ -473,6 +485,7 @@ open build/SwarfPath.app</pre>
     <tr><td>Settings / tool library</td><td>⌘,</td><td>Draw keep-out</td><td>⌥⌘K</td></tr>
     <tr><td>Undo / Redo</td><td>⌘Z / ⇧⌘Z</td><td>Move / delete selected keep-out</td><td>Arrows / ⌫</td></tr>
     <tr><td>Iso / Top / Front / Right view</td><td>⌘0 / ⌘1 / ⌘2 / ⌘3</td><td>Bottom view (side B)</td><td>⌘4</td></tr>
+    <tr><td>Reload model from source</td><td>⌥⌘R</td><td>Draw machining area</td><td>⌥⌘A</td></tr>
   </table>
   <p style="color:var(--muted); font-size:9pt; margin-top:18pt">SwarfPath is free software under the MIT License, provided "as is", without warranty of any kind.
     Source, issues and contributions: github.com/Swarf-Suite/SwarfPath.</p>

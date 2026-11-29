@@ -80,7 +80,11 @@ final class SwarfDocument: ReferenceFileDocument {
     }
 
     func setModel(data: Data, name: String, resetOrientation: Bool) throws {
-        let m = try STL.parse(data)
+        setModel(data: data, mesh: try STL.parse(data), name: name, resetOrientation: resetOrientation)
+    }
+
+    /// `mesh` must be `data` parsed (the source watcher has already parsed it off the main thread).
+    func setModel(data: Data, mesh m: Mesh, name: String, resetOrientation: Bool) {
         stlData = data
         modelName = name
         modelRevision = Self.nextRevision()
@@ -122,11 +126,16 @@ final class PendingImports {
 
     func next() -> URL? { urls.isEmpty ? nil : urls.removeFirst() }
 
-    /// Opens files handed to the app (Finder, Dock, `open`): projects open normally,
-    /// STLs each get a new untitled project.
+    /// Opens files handed to the app (Finder, Dock, `open`): projects open normally, and STLs each get a new untitled
+    /// project, unless an open project's model came from that STL (re-exported from FreeCAD, say): then that project
+    /// comes forward and checks the file at once, offering the new version if it changed.
     static func open(_ urls: [URL]) {
         for url in urls {
             if url.pathExtension.lowercased() == "stl" {
+                if let project = ProjectModel.project(forSourceSTL: url) {
+                    project.sourceOpenedAgain()
+                    continue
+                }
                 shared.enqueue(url)
                 NSDocumentController.shared.newDocument(nil)
             } else {

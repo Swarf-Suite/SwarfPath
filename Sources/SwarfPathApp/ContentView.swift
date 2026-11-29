@@ -89,9 +89,29 @@ struct ContentView: View {
         .sheet(isPresented: $model.showExport) { ExportView(model: model) }
         .sheet(item: $model.areaOperationRequest) { req in AreaOperationSheet(model: model, areaID: req.id) }
         .sheet(item: $model.autoPlanProposal) { p in AutoPlanSheet(model: model, proposal: p) }
+        .alert(sourceChangeTitle, isPresented: Binding(get: { model.sourceChange != nil }, set: { if !$0 { model.sourceChange = nil } }),
+               presenting: model.sourceChange) { change in
+            Button("Update to New Model") { model.updateFromSource(change) }
+                .keyboardShortcut(.defaultAction)
+            Button("Keep Current Model", role: .cancel) { model.keepCurrentModel(change) }
+        } message: { change in
+            Text(sourceChangeMessage(change))
+        }
+        .background(WindowAccessor { model.window = $0 })
         .alert("Error", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") { model.errorMessage = nil }
         } message: { Text(model.errorMessage ?? "") }
+    }
+
+    var sourceChangeTitle: String {
+        "“\(model.sourceChange?.url.lastPathComponent ?? model.job.modelSource?.fileName ?? "The model")” has changed on disk."
+    }
+
+    func sourceChangeMessage(_ c: SourceChange) -> String {
+        let s = c.mesh.bounds.size * model.job.orientation.scale
+        let size = String(format: "%.1f × %.1f × %.1f", s.x, s.y, s.z)
+        return "The new version is \(size) (\(c.mesh.triangles.count.formatted()) triangles). Updating keeps this project's "
+            + "orientation, stock, work origin, regions and operations, and recalculates the toolpaths. You can undo it."
     }
 
     var subtitle: String {
@@ -393,5 +413,27 @@ struct NoticeBanner: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.blue.opacity(0.5)))
         .shadow(radius: 6, y: 2)
+    }
+}
+
+
+/// Hands the hosting window to `onWindow` once the view is in one.
+struct WindowAccessor: NSViewRepresentable {
+    var onWindow: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let v = WindowReportingView()
+        v.onWindow = onWindow
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class WindowReportingView: NSView {
+        var onWindow: ((NSWindow?) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindow?(window)
+        }
     }
 }

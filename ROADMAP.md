@@ -130,6 +130,15 @@ The chip-load calculator is in (`FeedsCalculator.swift`). Loose ends:
   drills, or 3D roughing and finishing). Several areas planned one after another each get their own bits; a combined
   "plan every area" that shares bits between them would save changes.
 
+- **Model change detection** is in (`ModelSourceWatcher`, `Job.modelSource`): a project watches the STL it was
+  imported from and offers Update / Keep when it changes; opening that STL again brings its project forward. Loose ends:
+  - Try it end to end with the **SwarfPath for FreeCAD** macro on a real body, including a large (100k+ triangle) export.
+  - Saving a project after Update / Keep and reopening it (the recorded version and a kept one) wasn't automation-tested.
+  - The source is an absolute path plus a bookmark, so a project opened on another Mac isn't watched until its model is
+    imported again there. A "relink source" button could fix that.
+  - Update keeps the job as is. When the model changes size a lot, keep-outs, areas and hand-placed tabs or dowel picks
+    stay where they were; only a notice says the size changed.
+
 - **Tooltips on key settings.** Hover help on the inspector's and tool library's main parameters (stepover, stepdown,
   stock to leave, boundary, chip load, tabs, trench and so on): what each value does and a sensible range.
 - **Machine control: a built-in G-code sender with a web UI.** A modern sender in the spirit of Universal G-code

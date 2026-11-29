@@ -1,3 +1,4 @@
+import AppKit
 import CAMCore
 import Combine
 import Foundation
@@ -117,11 +118,24 @@ final class ProjectModel: ObservableObject {
 
     var job: Job { document.job }
 
+    // Model source (the STL the model came from, watched for changes)
+    /// A newer version of the source STL waiting for Update / Keep.
+    @Published var sourceChange: SourceChange?
+    /// The source STL isn't where it was (deleted or moved away). The current model is kept.
+    @Published private(set) var sourceMissing = false
+    let sourceWatcher = ModelSourceWatcher()
+    /// The next explicit check that finds nothing new says so (Reload Model from Source), rather than staying quiet
+    /// (opening the STL again from Finder or FreeCAD).
+    private var announceUpToDate = false
+    /// This project's window, to bring it forward when its source STL is opened again.
+    weak var window: NSWindow?
+    private static let openProjects = NSHashTable<ProjectModel>.weakObjects()
+
     init(document: SwarfDocument) {
         self.document = document
-        // The export file name doesn't affect toolpaths, so changing it alone skips regeneration.
+        // The export file name and the model's source don't affect toolpaths, so changing them alone skips regeneration.
         document.$job
-            .map { j -> Job in var k = j; k.exportName = nil; return k }
+            .map { j -> Job in var k = j; k.exportName = nil; k.modelSource = nil; return k }
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in
@@ -149,6 +163,22 @@ final class ProjectModel: ObservableObject {
             }
             .store(in: &cancellables)
         jobChanged()
+        Self.openProjects.add(self)
+        sourceWatcher.onChange = { [weak self] change, explicit in self?.offer(change, explicit: explicit) }
+        sourceWatcher.onMissing = { [weak self] gone in self?.sourceGone(gone) }
+        sourceWatcher.onUpToDate = { [weak self] in
+            guard let self, self.announceUpToDate else { return }
+            self.announceUpToDate = false
+            self.showNotice("The model is up to date with “\(self.job.modelSource?.fileName ?? "its STL")”.")
+        }
+        // Undo and redo put back an earlier source too, so follow whatever the job records.
+        document.$job
+            .map(\.modelSource)
+            .removeDuplicates()
+            .sink { [weak self] src in
+                Task { @MainActor in self?.sourceWatcher.setSource(src) }
+            }
+            .store(in: &cancellables)
         // Developer hook: -SwarfAutoOrder YES presses "Fewer Bit Changes" once a project is open (automated screenshots).
         if UserDefaults.standard.bool(forKey: "SwarfAutoOrder") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.orderForFewestBitChanges() }
@@ -306,8 +336,13 @@ final class ProjectModel: ObservableObject {
     func importSTL(url: URL) {
         do {
             let data = try Data(contentsOf: url)
+            let stamp = FileStamp.of(url)
             let before = undoState
             try document.setModel(data: data, name: url.deletingPathExtension().lastPathComponent, resetOrientation: true)
+            // Remember where it came from, so a re-export to the same file is noticed.
+            document.job.modelSource = ModelSource(url: url, data: data, stamp: stamp)
+            sourceChange = nil
+            sourceMissing = false
             registerUndo(before, name: "Import Model")
             requestView(.iso)
             runAutomationHooks()
@@ -318,6 +353,92 @@ final class ProjectModel: ObservableObject {
 
     func presentImport() { showImporter = true }
 
+    // MARK: Model source
+
+    private func offer(_ change: SourceChange, explicit: Bool) {
+        // Already asking about an older version: show the newest in the same prompt.
+        if sourceChange != nil {
+            sourceChange?.data = change.data
+            sourceChange?.mesh = change.mesh
+            sourceChange?.hash = change.hash
+            sourceChange?.stamp = change.stamp
+        } else {
+            sourceChange = change
+        }
+        if explicit { bringToFront() }
+    }
+
+    private static let missingNoticeSuffix = "is no longer on disk. The model in this project is kept, and SwarfPath will notice if the file comes back."
+
+    private func sourceGone(_ gone: Bool) {
+        sourceMissing = gone
+        if gone, let name = job.modelSource?.fileName {
+            showNotice("“\(name)” " + Self.missingNoticeSuffix)
+        } else if !gone, notice?.text.hasSuffix(Self.missingNoticeSuffix) == true {
+            notice = nil
+        }
+    }
+
+    /// "Update to New Model": the new mesh with the job kept as it is (orientation, stock, origin, regions, operations).
+    func updateFromSource(_ change: SourceChange) {
+        sourceChange = nil
+        guard let src = job.modelSource else { return }
+        let before = undoState
+        let oldSize = placed?.modelBounds.size
+        document.setModel(data: change.data, mesh: change.mesh, name: change.url.deletingPathExtension().lastPathComponent,
+                          resetOrientation: false)
+        document.job.modelSource = src.updated(sha256: change.hash, stamp: change.stamp)
+        sourceMissing = false
+        registerUndo(before, name: "Update Model")
+        // A model that has grown past exact stock, or changed size a lot, may need the stock looked at.
+        let p = PlacedModel(raw: change.mesh, orientation: job.orientation, stock: job.stock)
+        let n = p.modelBounds.size
+        if let o = oldSize, max(abs(n.x - o.x), abs(n.y - o.y), abs(n.z - o.z)) > 1 {
+            let size = String(format: "%.1f × %.1f × %.1f mm", n.x, n.y, n.z)
+            showNotice("Model updated from “\(src.fileName)”. It is now \(size)"
+                       + (p.modelOutsideStock ? ", larger than the stock: check the stock size." : "."))
+        } else {
+            showNotice("Model updated from “\(src.fileName)”.")
+        }
+    }
+
+    /// "Keep Current Model": this version isn't offered again (saved with the project) until the file changes again.
+    func keepCurrentModel(_ change: SourceChange) {
+        sourceChange = nil
+        updateJob("Keep Current Model") { $0.modelSource?.dismissedSHA256 = change.hash }
+    }
+
+    /// Model > Reload Model from Source: look now, offering even a version kept before.
+    func reloadFromSource() {
+        guard let src = job.modelSource else { return }
+        guard FileManager.default.fileExists(atPath: src.path) else {
+            errorMessage = "“\(src.fileName)” can't be found at \(src.path). The model in this project is kept."
+            return
+        }
+        announceUpToDate = true
+        sourceWatcher.checkNow()
+    }
+
+    /// The open project whose model came from `url`, if any.
+    static func project(forSourceSTL url: URL) -> ProjectModel? {
+        openProjects.allObjects.first { $0.job.modelSource?.matches(url) == true && $0.window != nil }
+    }
+
+    /// The source STL was opened again (Finder, or `open` from the FreeCAD macro): come forward and look at once. A
+    /// change prompts; an unchanged file just brings the window forward.
+    func sourceOpenedAgain() {
+        bringToFront()
+        announceUpToDate = false
+        sourceWatcher.checkNow()
+    }
+
+    private func bringToFront() {
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
     func loadSample() {
         let base = STL.box(V3(90, 70, 6))
         let dome = STL.dome(radius: 22, segments: 72, rings: 36, center: V2(32, 35)).translated(V3(0, 0, 6))
@@ -325,7 +446,7 @@ final class ProjectModel: ObservableObject {
         let mesh = STL.merge([base, dome, boss])
         do {
             try document.setModel(data: STL.binaryData(mesh), name: "Sample Relief", resetOrientation: true)
-            updateJob("Sample") { $0.stock.extraTop = 2 }
+            updateJob("Sample") { $0.stock.extraTop = 2; $0.modelSource = nil }
             requestView(.iso)
         } catch { errorMessage = error.localizedDescription }
     }
