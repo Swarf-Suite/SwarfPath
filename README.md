@@ -71,6 +71,8 @@ before.
 |---|---|
 | ![Simulation](docs/screenshot-simulation.png) | ![Cutout settings](docs/screenshot-cutout.png) |
 | **Simulation** after pocketing, peck drilling and cutting out a guitar body: no gouges and no leftover material. | **Cutout** with roughing passes that stay 0.5 mm off the part, a finishing pass at 4× the roughing depth, and ramped holding tabs. |
+| ![Machining area](docs/screenshot-area.png) | ![Export](docs/screenshot-export.png) |
+| **Machining area** over a pickup cavity: Auto Plan, Full Processing or one operation, limited to the box. | **Export** with the G-code preview, a setup sheet and sending straight to SwarfGRBL. |
 
 ![Launch disclaimer](docs/screenshot-disclaimer.png)
 

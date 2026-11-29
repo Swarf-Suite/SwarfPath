@@ -187,7 +187,11 @@ final class ProjectModel: ObservableObject {
     private func runAutomationHooks() {
         let d = UserDefaults.standard
         if document.mesh != nil, let v = d.string(forKey: "SwarfView"), let preset = ViewPreset(rawValue: v) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.viewRequest = preset }
+            // Twice: the first may land before the viewport exists when a slow import has kept the main thread busy.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self.viewRequest = preset
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.viewRequest = preset }
+            }
         }
         if document.mesh != nil, document.job.regions.isEmpty, let k = d.string(forKey: "SwarfKeepOut") {
             let n = k.split(separator: ",").compactMap { Double($0) }

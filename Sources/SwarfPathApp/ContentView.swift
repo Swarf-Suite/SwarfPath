@@ -63,6 +63,17 @@ struct ContentView: View {
             if UserDefaults.standard.bool(forKey: "SwarfOpenSettings") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { openSettings() }
             }
+            // Developer hook: -SwarfWindowSize 1500x1000 sizes the document window (screenshots).
+            if let s = UserDefaults.standard.string(forKey: "SwarfWindowSize")?.split(separator: "x").compactMap({ Double($0) }),
+               s.count == 2 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    guard let w = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+                    var f = w.frame
+                    f.origin.y += f.height - s[1]
+                    f.size = NSSize(width: s[0], height: s[1])
+                    w.setFrame(f, display: true)
+                }
+            }
         }
         .onChange(of: undoManager) { _, um in model.undoManager = um }
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: [.stlModel, .data]) { result in
