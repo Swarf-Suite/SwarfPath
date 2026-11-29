@@ -6,7 +6,7 @@ Thanks for helping make free CAM better on the Mac!
 
 ```bash
 git clone https://github.com/Swarf-Suite/SwarfPath.git   # or your fork
-cd swarf
+cd SwarfPath
 swift test -c release        # engine tests (release mode keeps CAM tests fast)
 scripts/build-app.sh debug   # builds build/SwarfPath.app
 open build/SwarfPath.app

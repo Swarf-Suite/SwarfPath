@@ -116,6 +116,44 @@ import simd
         #expect(fin.areaID == s.area.id)
     }
 
+    /// Auto Plan for one area: only the features in the box, every operation limited to it, no facing, cutout or
+    /// dowels, and the slot cleared with zero gouges.
+    @Test func autoPlanForAnAreaStaysInIt() throws {
+        var s = setup()
+        s.job.operations = []
+        let ctx = s.ctx
+        let plan = ctx.autoPlan(library: lib, material: .named("hardwood"), area: s.area.id)
+        #expect(!plan.operations.isEmpty)
+        #expect(plan.operations.allSatisfy { $0.areaID == s.area.id && $0.name.hasSuffix(" · Truss rod") })
+        #expect(!plan.operations.contains { [.facing, .cutout, .dowelHoles].contains($0.kind) })
+        var job = s.job
+        job.operations = plan.operations
+        let run = CAMContext(raw: Self.slottedBoard(), job: job)
+        let tps = try plan.operations.filter(\.enabled).map { try run.generate($0) }
+        for tp in tps {
+            #expect(feedPoints(tp).allSatisfy { s.area.contains($0.xy, inflate: 0.3) }, "a move left the area")
+        }
+        let a = simulate(tps, run)
+        #expect(a.gougeCells == 0, "max gouge \(a.maxGouge)")
+        #expect(leftInSlot(a, run) < 0.5, "slot left \(leftInSlot(a, run)) mm")
+    }
+
+    /// Full Processing for an area that holds nothing to machine gives nothing, and Auto Plan says why.
+    @Test func anAreaWithNothingInItPlansNothing() {
+        var s = setup()
+        s.job.stock.extraTop = 0
+        let base = CAMContext(raw: Self.slottedBoard(), job: s.job).placed.modelBounds.min
+        let o = V2(base.x, base.y)
+        s.job.regions[0].min = o + V2(5, 5)
+        s.job.regions[0].max = o + V2(15, 15)
+        s.job.operations = []
+        let ctx = s.ctx
+        #expect(JobTemplates.areaProcessing(ctx, area: ctx.job.regions[0], library: lib, material: .named("hardwood")).isEmpty)
+        let plan = ctx.autoPlan(library: lib, material: .named("hardwood"), area: s.area.id)
+        #expect(plan.operations.isEmpty)
+        #expect(plan.notes.contains { $0.contains("nothing to machine") })
+    }
+
     /// Projects saved before areas existed: no area on any operation, and no region is one.
     @Test func olderProjectsHaveNoAreas() throws {
         let s = setup()

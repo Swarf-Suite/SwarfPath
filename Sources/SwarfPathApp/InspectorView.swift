@@ -346,7 +346,7 @@ struct RegionInspector: View {
         let protect = model.regionBinding(id, \.protectBelowZ)
         let isArea = model.job.regions.first { $0.id == id }?.isArea ?? false
         Form {
-            Section(isArea ? "Area for its own operations" : "Region") {
+            Section(isArea ? "Machining area" : "Region") {
                 TextField("Name", text: model.regionBinding(id, \.name))
                 if !isArea {
                     Picker("Type", selection: model.regionBinding(id, \.kind)) {
@@ -408,13 +408,23 @@ struct RegionInspector: View {
                 }
                 .buttonStyle(.plain)
             }
+            if model.operations(inArea: id).isEmpty {
+                Text("None yet.").foregroundStyle(.secondary)
+            }
+            Button { model.startAutoPlan(area: id) } label: {
+                Label(model.autoPlanningArea == id ? "Planning…" : "Auto Plan This Area…", systemImage: "sparkles")
+            }
+            .disabled(model.autoPlanning)
+            Button { model.addFullProcessing(area: id) } label: {
+                Label("Full Processing in This Area", systemImage: "wand.and.stars")
+            }
             Button { model.areaOperationRequest = AreaRequest(id: id) } label: {
-                Label("New Operation in This Area…", systemImage: "plus")
+                Label("Machine This Area…", systemImage: "plus")
             }
         } header: {
             Text("Operations in this area")
         } footer: {
-            Text("Each one machines only inside this box, with its own bit and feeds: a truss-rod slot cut with a smaller bit than the neck, say. The other operations aren't limited by it; draw a keep-out too if they must not cut here.")
+            Text("Each one machines only inside this box, with its own bit and feeds: a truss-rod slot cut with a smaller bit than the neck, say. Auto Plan and Full Processing look only at the features in the box. The other operations aren't limited by it; draw a keep-out too if they must not cut here.")
                 .font(.caption)
         }
     }
@@ -434,25 +444,52 @@ struct RegionInspector: View {
     }
 }
 
-/// "New Operation in This Area": the kind of operation and the bit. Feeds and speeds come from the bit, and are
-/// changed in the operation's inspector, which is selected once it's added.
+/// "Machine This Area": shown when an area is drawn, and from the area's inspector and menu. Auto Plan or Full
+/// Processing for just the features in the box, or one operation with a chosen bit. Feeds and speeds come from the
+/// bit, and are changed in the operation's inspector, which is selected once it's added.
 struct AreaOperationSheet: View {
     @ObservedObject var model: ProjectModel
     @ObservedObject var tools = ToolLibraryStore.shared
     let areaID: UUID
     @Environment(\.dismiss) private var dismiss
+    @State private var choice: Choice = .autoPlan
     @State private var kind: OperationKind = .pocket
     @State private var toolID: UUID?
+
+    enum Choice: String, CaseIterable, Identifiable {
+        case autoPlan, fullProcessing, single
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .autoPlan: return "Auto Plan"
+            case .fullProcessing: return "Full Processing"
+            case .single: return "One Operation"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .autoPlan: return "Works out the operations and picks the bits from your tool library for what's in the box: clearing, rest passes with smaller bits, slots, holes and finishing. You see the plan before anything changes."
+            case .fullProcessing: return "Adds the Full Processing template for what's in the box, with the library's bits nearest 6 mm. No facing or cutout: those stay with the whole part."
+            case .single: return "One operation of your choice, with the bit you pick."
+            }
+        }
+    }
 
     static let kinds: [OperationKind] = OperationKind.allCases.filter { $0 != .dowelHoles && $0 != .facing }
 
     var body: some View {
         let area = model.job.regions.first { $0.id == areaID }
         VStack(alignment: .leading, spacing: 14) {
-            Text("New Operation in \(area?.name ?? "This Area")").font(.headline)
-            Text("It machines only inside the box, with its own bit and feeds.")
+            Text("Machine \(area?.name ?? "This Area")").font(.headline)
+            Text("Everything added here machines only inside the box, with its own bits and feeds. The whole part's operations aren't limited by it; draw a keep-out too if they must not cut here.")
                 .font(.callout).foregroundStyle(.secondary)
-            Form {
+            Picker("", selection: $choice) {
+                ForEach(Choice.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Text(choice.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if choice == .single { Form {
                 Picker("Operation", selection: $kind) {
                     ForEach(Self.kinds) { k in Label(k.displayName, systemImage: k.symbol).tag(k) }
                 }
@@ -466,17 +503,21 @@ struct AreaOperationSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped) }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Add Operation") {
+                Button(choice == .autoPlan ? "Not Now" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(choice == .autoPlan ? "Plan" : choice == .fullProcessing ? "Add Operations" : "Add Operation") {
                     let t = tools.tools.first { $0.id == toolID }
                     dismiss()
-                    model.addOperation(kind, tool: t, area: areaID)
+                    switch choice {
+                    case .autoPlan: model.startAutoPlan(area: areaID)
+                    case .fullProcessing: model.addFullProcessing(area: areaID)
+                    case .single: model.addOperation(kind, tool: t, area: areaID)
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(area == nil || toolID == nil)
+                .disabled(area == nil || (choice == .single && toolID == nil) || (choice == .autoPlan && model.autoPlanning))
             }
         }
         .padding(20)

@@ -46,14 +46,28 @@ struct SidebarView: View {
                     }
                     .tag(SidebarItem.region(r.id))
                     .contextMenu {
-                        if r.isArea { Button("New Operation in This Area…") { model.areaOperationRequest = AreaRequest(id: r.id) } }
+                        if r.isArea {
+                            Button("Auto Plan This Area…") { model.startAutoPlan(area: r.id) }.disabled(model.autoPlanning)
+                            Button("Full Processing in This Area") { model.addFullProcessing(area: r.id) }
+                            Button("Machine This Area…") { model.areaOperationRequest = AreaRequest(id: r.id) }
+                            Divider()
+                        }
                         Button(r.enabled ? "Disable" : "Enable") { model.regionBinding(r.id, \.enabled).wrappedValue.toggle() }
                         Button("Delete", role: .destructive) { model.deleteRegion(r.id) }
                     }
                 }
                 if model.job.regions.isEmpty {
-                    Text("Drag boxes over features you don't want milled, or over a feature that needs its own bit.")
+                    Text("Draw a box over a feature to machine just that part, with its own plan and bits, or over features that must not be milled.")
                         .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button { model.mode = .drawArea } label: { Label("Machining Area", systemImage: "rectangle.dashed") }
+                            .help("Drag a box over a feature, then Auto Plan it or add operations that machine only there (⌥⌘A)")
+                        Button { model.mode = .drawKeepOut } label: { Label("Keep-out", systemImage: "nosign") }
+                            .help("Drag a box over features that must not be milled (⌥⌘K)")
+                    }
+                    .controlSize(.small)
+                    .disabled(model.placed == nil)
+                    .selectionDisabled()
                 }
             } header: {
                 HStack {
@@ -61,7 +75,7 @@ struct SidebarView: View {
                     Spacer()
                     Button { model.mode = .drawArea } label: { Image(systemName: "rectangle.dashed") }
                         .buttonStyle(.borderless)
-                        .help("Draw an area for an operation of its own, with its own bit and feeds (⌥⌘A)")
+                        .help("Draw a machining area: a box whose features get their own plan and bits (⌥⌘A)")
                         .disabled(model.placed == nil)
                     Button { model.mode = .drawKeepOut } label: { Image(systemName: "plus.rectangle.on.rectangle") }
                         .buttonStyle(.borderless)
@@ -143,6 +157,7 @@ struct SidebarView: View {
                         Button { model.startAutoPlan() } label: { Label("Auto Plan from Tool Library…", systemImage: "sparkles") }
                             .disabled(model.placed == nil || model.autoPlanning)
                         Button { model.addFullProcessing() } label: { Label("Full Processing (auto)", systemImage: "wand.and.stars") }
+                        Button { model.mode = .drawArea } label: { Label("Machine an Area… (draw a box)", systemImage: "rectangle.dashed") }
                         Button { model.addRestClearing() } label: { Label("Rest Clearing (smaller bit)", systemImage: "arrow.down.right.and.arrow.up.left") }
                             .disabled(model.restSourceOperation == nil)
                         Divider()

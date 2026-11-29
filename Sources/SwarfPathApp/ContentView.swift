@@ -95,6 +95,12 @@ struct ContentView: View {
                 .help("Import an STL model (⇧⌘I)")
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            Toggle(isOn: Binding(get: { model.mode == .drawArea }, set: { model.mode = $0 ? .drawArea : .orbit })) {
+                Label("Machine Area", systemImage: "rectangle.dashed")
+            }
+            .labelStyle(.titleAndIcon)
+            .disabled(model.placed == nil)
+            .help("Drag a box over a feature, then Auto Plan it or add operations that machine only inside it (⌥⌘A)")
             Button { model.generateNow() } label: {
                 if model.generating {
                     Label { Text("Recalculating…") } icon: { ProgressView().controlSize(.small) }
@@ -220,7 +226,7 @@ struct ViewportOverlay: View {
             case .faceUp: return "Click a face to make it the TOP (machined) face"
             case .faceDown: return "Click a face to lay it flat on the bed"
             case .drawKeepOut: return "Drag a rectangle over features that must not be milled"
-            case .drawArea: return "Drag a box over a feature that needs its own bit and feeds, such as a truss-rod slot"
+            case .drawArea: return "Drag a box over a feature to machine just that part, such as a truss-rod slot: then Auto Plan it or pick its operations"
             case .placeTab: return model.selectedOperation?.kind == .cutout ? "Click along the cutout path to add tabs" : "Select a Cutout operation first"
             case .placeDowel: return "Click in the waste to add a mirrored dowel pair; click a hole to remove it"
             case .orbit: return ""

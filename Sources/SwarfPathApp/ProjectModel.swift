@@ -21,7 +21,7 @@ enum InteractionMode: String, CaseIterable, Identifiable {
         case .faceUp: return "Pick Top Face"
         case .faceDown: return "Pick Bottom Face"
         case .drawKeepOut: return "Draw Keep-out"
-        case .drawArea: return "Draw Area for Its Own Operation"
+        case .drawArea: return "Draw Machining Area"
         case .placeTab: return "Place Tabs"
         case .placeDowel: return "Place Dowel Holes"
         }
@@ -181,6 +181,7 @@ final class ProjectModel: ObservableObject {
     /// -SwarfAutoOps vcarve,cutout (add these operations instead of the full-processing template), -SwarfAutoRest YES (then a
     /// rest-clearing pass after the last pocket or roughing),
     /// -SwarfSelectOp N (1-based), -SwarfView top|iso|front|right, -SwarfKeepOut x0,y0,x1,y1 (adds and selects a keep-out box),
+    /// -SwarfArea x0,y0,x1,y1 (draws a machining area and opens its sheet),
     /// -SwarfMargin mm (stock XY margin), -SwarfFlip YES (two-sided job), -SwarfDowelPicks x,y;x,y (hand-placed dowel
     /// holes, stock space), -SwarfDowelHover x,y with -SwarfMode placeDowel (shows the placement preview there).
     private func runAutomationHooks() {
@@ -191,6 +192,11 @@ final class ProjectModel: ObservableObject {
         if document.mesh != nil, document.job.regions.isEmpty, let k = d.string(forKey: "SwarfKeepOut") {
             let n = k.split(separator: ",").compactMap { Double($0) }
             if n.count == 4 { addRegion(min: V2(n[0], n[1]), max: V2(n[2], n[3])) }
+        }
+        // -SwarfArea x0,y0,x1,y1: draws a machining area there, which opens its "Machine This Area" sheet.
+        if document.mesh != nil, !document.job.regions.contains(where: \.isArea), let k = d.string(forKey: "SwarfArea") {
+            let n = k.split(separator: ",").compactMap { Double($0) }
+            if n.count == 4 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.addArea(min: V2(n[0], n[1]), max: V2(n[2], n[3])) } }
         }
         // -SwarfSelectStock YES (with -SwarfExactStock YES to switch to an exact size).
         if d.bool(forKey: "SwarfSelectStock") { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.selection = .stock } }
@@ -394,17 +400,43 @@ final class ProjectModel: ObservableObject {
         var seconds: Double
         var replacing: Int
         var areaOps: Int
+        /// An area's own plan: `plan.operations` replace that area's operations, and the rest of the job is kept.
+        var areaID: UUID? = nil
+        var areaName: String? = nil
     }
     @Published var autoPlanProposal: AutoPlanProposal?
     @Published private(set) var autoPlanning = false
+    /// The area being planned, while `autoPlanning` is for one area.
+    @Published private(set) var autoPlanningArea: UUID?
 
     /// Works out a plan from the tool library in the background (with each toolpath generated for the time estimate),
     /// then shows it in `AutoPlanSheet` before changing anything.
-    func startAutoPlan() {
+    func startAutoPlan(area: UUID? = nil) {
         guard let mesh = document.mesh, !autoPlanning else { return }
         let job = self.job, lib = ToolLibraryStore.shared.library, machine = self.machine
         let material = CAMCore.Material.named(job.stock.materialID)
         autoPlanning = true
+        if let area, let r = job.regions.first(where: { $0.id == area }) {
+            autoPlanningArea = area
+            Task { [weak self] in
+                let proposal = await Task.detached(priority: .userInitiated) { () -> AutoPlanProposal in
+                    let plan = CAMContext(raw: mesh, job: job).autoPlan(library: lib, material: material, area: area)
+                    var j = job
+                    j.operations = job.operations.filter { $0.areaID != area } + plan.operations
+                    let ctx = CAMContext(raw: mesh, job: j)
+                    let secs = plan.operations.filter(\.enabled).compactMap { try? ctx.generate($0) }
+                        .reduce(0.0) { $0 + $1.stats(rapidRate: machine.rapidRate, acceleration: machine.acceleration).seconds }
+                    return AutoPlanProposal(plan: plan, operations: j.operations, seconds: secs,
+                                            replacing: job.operations.filter { $0.areaID == area }.count, areaOps: 0,
+                                            areaID: area, areaName: r.name)
+                }.value
+                guard let self else { return }
+                self.autoPlanning = false
+                self.autoPlanningArea = nil
+                self.autoPlanProposal = proposal
+            }
+            return
+        }
         Task { [weak self] in
             let proposal = await Task.detached(priority: .userInitiated) { () -> AutoPlanProposal in
                 let plan = CAMContext(raw: mesh, job: job).autoPlan(library: lib, material: material)
@@ -425,19 +457,37 @@ final class ProjectModel: ObservableObject {
 
     /// Replaces the job's operations (except the areas' own) with the plan. Undoable.
     func applyAutoPlan(_ p: AutoPlanProposal) {
-        updateJob("Auto Plan") { $0.operations = p.operations }
-        if let f = p.operations.first { selection = .operation(f.id) }
+        updateJob("Auto Plan") { j in
+            j.operations = p.operations
+            if p.areaID != nil, j.activeFlip != nil { Self.sortByStage(&j.operations) }
+        }
+        if let f = (p.areaID != nil ? p.plan.operations : p.operations).first { selection = .operation(f.id) }
         showNotice("\(p.plan.bits.count) bit\(p.plan.bits.count == 1 ? "" : "s"), \(JobTemplates.toolChanges(p.operations)) bit change\(JobTemplates.toolChanges(p.operations) == 1 ? "" : "s"). Each bit gets its own G-code file. Undo with ⌘Z.")
     }
 
-    func addFullProcessing() {
+    /// The Full Processing template for the whole part, or with `area` for the features inside that area only.
+    func addFullProcessing(area: UUID? = nil) {
         guard let mesh = document.mesh else { return }
         let job = self.job
         let lib = ToolLibraryStore.shared.library
-        let ctx = CAMContext(raw: mesh, job: job)
-        var ops = JobTemplates.fullProcessing(ctx, library: lib, material: .named(job.stock.materialID))
+        var ctx = CAMContext(raw: mesh, job: job)
+        var ops: [CAMCore.Operation]
+        if let area {
+            // A side-B-only area is drawn on the side-A view; the side-B context holds it mirrored onto the back.
+            if job.activeFlip != nil, job.regions.first(where: { $0.id == area })?.appliesTo == .b { ctx = ctx.sideB }
+            guard let r = ctx.job.regions.first(where: { $0.id == area }) else { return }
+            ops = JobTemplates.named(JobTemplates.areaProcessing(ctx, area: r, library: lib, material: .named(job.stock.materialID)), for: r)
+            if ops.isEmpty {
+                showNotice(ctx.heightRange(in: r) == nil
+                           ? "\(r.name) doesn't cover any of the part. Move or redraw the box over the feature."
+                           : "\(r.name) is flat at the top of the stock, with no holes or slots a bit in the library fits: nothing to machine there.")
+                return
+            }
+        } else {
+            ops = JobTemplates.fullProcessing(ctx, library: lib, material: .named(job.stock.materialID))
+        }
         if job.operations.contains(where: { $0.kind == .dowelHoles }) { ops.removeAll { $0.kind == .dowelHoles } }
-        updateJob("Full Processing") { j in
+        updateJob(area == nil ? "Full Processing" : "Full Processing in Area") { j in
             j.operations.append(contentsOf: ops)
             if j.activeFlip != nil { Self.sortByStage(&j.operations) }
         }

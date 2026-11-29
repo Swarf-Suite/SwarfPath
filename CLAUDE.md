@@ -64,59 +64,26 @@ Three targets share one engine:
    from the silhouette), so faces are cut right to their open edges. It never goes below `edgeOverrunFloor` (the
    cutouts' tab height + 1 mm), and `isPastOpenEdge` keeps rest and leftover logic from counting that waste as work.
 5. Strategies are `CAMContext` extensions: Operations.swift (facing, pocket+roughing via `clearing`, parallel,
-   waterline, cutout with tabs), VCarve.swift, Drill.swift. They read the tool field, build contours (marching
-   squares in Contours.swift, Euclidean distance transforms in Grid.swift), and emit `Move`s via `PathBuilder`.
-   Grid contours are only accurate to about a cell, and on tall walls the error changes with depth. Wherever exact
-   size matters, contour points are moved onto the true geometry with `Footprint` (Silhouette.swift). It gives
-   the exact XY distance to the projected mesh, optionally only for material above a Z (`minZ`). It is used for
-   cutout outlines, every pass of flat-end-mill pockets (the wall pass at the tool radius, inner passes at radius +
-   k × stepover), and hole centres and diameters in Drill.swift. Without it, curves come out as thousands of tiny
-   segments whose direction wobbles, and the machine brakes and accelerates at every one.
-   For non-flat cutters `ToolFootprint` (Silhouette.swift) does the same job: the cutter is split into height bands
-   (material above tip + δk must stay `cuttingRadius(δk+1)` away), which is conservative and exact on vertical walls,
-   so `refine` only moves a point when the full-radius band binds. Pockets, roughing and waterline use it; V-carve
-   takes recess depths from the top face's `Footprint`.
-   Slots the grid says a flat pocket cutter can't enter but the true geometry can (a 6.2 mm channel with a 6 mm bit) get
-   centre-line passes from `narrowSlotPasses` (Slots.swift): a ternary search across the slot for the largest
-   `ToolFootprint.margin`, accepted only where it peaks inside the search (a real pinch).
-   The Slot operation (`OperationKind.slot`, SlotMilling.swift) does the same for any flat bit as its own operation:
-   `findSlots` works deepest level first, accepts centre points whose margin is between `slotFitTolerance` and half
-   `SlotSettings.widthTolerance`, and cuts each slot from the material above it (stock top or `priorStock`) to its floor,
-   with wall passes where it's wider than the bit. Full Processing adds one per smaller library flat that finds slots
-   (`JobTemplates.slotting`); its "Finish (curves)" uses the pocket's flat, along the curve.
-   `refine` caps each move at two cells and takes an `accept` check (keep-outs, boundary). Anything new that
-   produces finished walls should use it too, or parts come out a few tenths undersize. `minZ` clips triangles
-   at that height, so sloped and filleted walls give the true cross-section.
-   Pass limits with no exact geometry (silhouette holes, keep-outs, the side-B frame) are yes/no masks whose
-   contours are pure cell staircases. `straightenGridRuns` (Operations.swift) replaces those stretches, and the
-   inner pocket passes, with chords; on the wall pass it may reach 0.75 cells past the mask, which is always spare
-   margin. Measure motion smoothness on real output by counting turn-direction flips between consecutive G1 moves.
-   Rest machining (Rest.swift): `Operation.restFromOp` names an earlier operation (same side) and `restReference`
-   returns it as-is, so its own tool, area, depth and stock to leave are modelled; `restFrom` (a copy of a larger tool,
-   plus `restLeftStock`) is the older form, applied to this operation's own settings. The app's `opKey` includes the
-   referenced operation. `restField` erodes both tools'
-   fields into the surfaces they can leave; where the larger tool's is higher, tool positions touching that material
-   may cut (`RestField.materialTop`). `clearing` masks each level with it and cuts the areas depth-first, one corner at
-   a time; parallel and waterline just skip positions that touch nothing. A shank wider than the cutter
-   (`Tool.hasWideShank`) is kept off the model above the flutes in `toolField` (a disc dilation minus the flute
-   length), so its diameter and flute length are in `fieldKey`.
-   "Only what's left" (Leftover.swift): `Operation.cutsLeftoverOnly` with no rest source makes `restField` use
-   `leftoverField`, where the reference surface is `priorStock(op)`: the enabled earlier operations on the same side,
-   generated and run through `StockSimulator`. A drill with it starts pecking at that surface (`drillStart`).
-   `ignoresDrilledHoles` fills holes an enabled drill on the same side will make (`drilledHoleFill`, in `obstacleHeights`
-   and `fieldKey`), so passes run straight over them. Both depend on the whole operation list: `generate` caches
-   toolpaths by `generationKey` (all operations + this one), the app calls `CAMContext.updateOperations` before each
-   run (the context outlives edits to the list), and its `opKey` includes every operation for these.
-   Full Processing (`JobTemplates.linkUp`) turns both on, adds drilling (`drilling`) for holes a library bit fits, and
-   a ball-nose "Finish (curves)" inside the silhouette when the pocketed part has curved patches.
-   Feeds and speeds (FeedsCalculator.swift): a chip-load table by diameter for MDF, scaled by material, bit type and
-   flute style and kept inside `FeedsAndSpeeds.window` (what the warnings accept); chip thinning; machine max feed caps
-   the feed and slows the spindle; a shallow ball or bull nose gets axial thinning (`effectiveDiameter`), and
-   `Operation.typicalAxialDepth` feeds the same into the warning. A `.roughing` (hogging) bit cuts like a flat
-   (`ToolKind.cutsFlat`); `Operation.applyHogSkins` makes pockets leave `hogSkin` (walls) and `hogFloorSkin` (floors),
-   and cutouts stop `hogFloorSkin` above the stock bottom (a cutout's `stockToLeaveZ` means "stop above bottom", see
-   `cutoutBottom`). `JobTemplates.finishing(after:)` adds the flat pass that follows it; a cutout following an earlier
-   cutout starts its roughing where that one stopped. Full Processing orders hogging work first (one bit swap).
+   waterline, cutout with tabs), VCarve.swift, Drill.swift, Slots.swift / SlotMilling.swift (slots a bit fits
+   exactly). They read the tool field, build contours (marching squares in Contours.swift, distance transforms in
+   Grid.swift) and emit `Move`s via `PathBuilder`. The source's doc comments explain each mechanism; these are the
+   rules that cut across files:
+   - **Exact walls.** Grid contours are only good to about a cell. Anything that produces a finished wall moves its
+     points onto the true geometry with `refine` on `Footprint` (flat cutters) or `ToolFootprint` (other shapes), both
+     in Silhouette.swift, or parts come out a few tenths undersize and curves become wobbling micro-segments. Limits
+     with no exact geometry (silhouette holes, keep-outs, the side-B frame) are cell staircases that
+     `straightenGridRuns` replaces with chords. Judge smoothness on real output by counting turn-direction flips
+     between consecutive G1 moves.
+   - **Rest and leftover depend on other operations.** `restFromOp` (Rest.swift) models an earlier operation as it is;
+     `cutsLeftoverOnly` (Leftover.swift) simulates every enabled earlier operation on the same side (`priorStock`);
+     `ignoresDrilledHoles` fills holes an enabled drill will make. So `generate` caches by `generationKey` (all
+     operations), the app calls `CAMContext.updateOperations` before each run, and its `opKey` includes every operation.
+     Full Processing turns these on through `JobTemplates.linkUp`.
+   - **Hogging bits** (`.roughing`, cut like a flat) leave skins (`Operation.applyHogSkins`), and
+     `JobTemplates.finishing(after:)` adds the flat pass that follows. A cutout's `stockToLeaveZ` means "stop above the
+     bottom" (`cutoutBottom`).
+   - **Feeds and speeds** (FeedsCalculator.swift) come from a chip-load table for MDF, scaled by material and bit, and
+     kept inside `FeedsAndSpeeds.window`, the range the warnings accept.
 6. `CAMContext.generate(op)` is the single entry point: it validates settings, dispatches by
    `OperationKind`, rejects non-finite moves, and appends warnings (feeds, depth vs flutes or collet stick-out,
    hogging skins, test-cut, below stock). `JobTemplates.fullProcessing` (Templates.swift) picks operations from model traits;
@@ -127,6 +94,10 @@ Three targets share one engine:
    Areas: a `Region` with `isArea` is ignored by every operation except those whose `Operation.areaID` names it, which
    machine only inside it (like `machineOnly`). `validate` refuses an operation whose area is missing, off, or on the
    other side, rather than letting a small bit machine the whole part. Simulation keep-out checks skip areas.
+   `autoPlan(..., area:)` and `JobTemplates.areaProcessing` plan one area from `traits(_:within:)`: no facing, cutout or
+   dowels, every operation limited to the area (side B when the area is B-only), names suffixed " · <area>". In the
+   app, drawing an area (toolbar "Machine Area", ⌥⌘A) opens `AreaOperationSheet` (Auto Plan / Full Processing / one
+   operation); `-SwarfArea x0,y0,x1,y1` draws one at launch for screenshots.
    Parallel finish direction (FinishDirection.swift): with `autoRaster` on, `rasterChoice(op)` takes the angle from
    the surface's principal curvature (passes along the direction it curves most, snapped to X/Y when close);
    `rasterAngle` is the fallback where there's no clear direction (a dome).
@@ -182,3 +153,13 @@ copy, track its PID, and kill only that PID. Take screenshots with `scripts/snap
 captures by PID rather than window title. Launch with `-ApplePersistenceIgnoreState YES` (plus `-SwarfOpen <copy>`,
 `-SwarfSkipDisclaimer YES`, `-SwarfDumpState <file>`): without it your copy restores the user's open documents and can
 autosave over them. Work on a copy of a user's `.swarf`, never the original.
+
+`scripts/build-app.sh` starts with `rm -rf build/SwarfPath.app`, so never rebuild while the user's copy is running.
+Ask them to quit it, or quit it gracefully with `osascript -e 'tell application "SwarfPath" to quit'` (it still
+prompts about unsaved changes), and wait for the process to exit first.
+
+The other developer hooks are `UserDefaults` keys passed as launch arguments, such as `-SwarfAutoProcess`,
+`-SwarfAutoSimulate`, `-SwarfAutoExport`, `-SwarfSelectOp` and `-SwarfView`. They aren't documented anywhere
+else. `grep -rn '"Swarf[A-Z]' Sources/SwarfPathApp` lists them all along with what each one does.
+`Migration.swift` copies settings and the tool library from the old `io.github.swarfcam.Swarf` bundle id once, on
+first launch.

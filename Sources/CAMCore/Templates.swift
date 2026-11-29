@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 public enum JobTemplates {
     /// Characterise a placed model to choose sensible strategies.
@@ -25,6 +26,87 @@ public enum JobTemplates {
         return ModelTraits(hasCurvedTop: total > 0 && curved / total > 0.05,
                            hasCurvedPatches: total > 0 && (curved / total > 0.005 || curved > 200), hasCavities: !flats.isEmpty,
                            topBelowStock: m.stockTop - top > 0.05, touchesBottom: m.modelBounds.min.z < 0.01)
+    }
+
+    /// The traits of what lies inside `area` (a `Region` box): the triangles that overlap it and the height field
+    /// within it. All false when the box holds none of the part.
+    public static func traits(_ ctx: CAMContext, within area: Region) -> ModelTraits {
+        let m = ctx.placed
+        let none = ModelTraits(hasCurvedTop: false, hasCurvedPatches: false, hasCavities: false, topBelowStock: false, touchesBottom: false)
+        guard let range = ctx.heightRange(in: area) else { return none }
+        let tris = m.mesh.triangles.filter { t in
+            let lo = simd_min(simd_min(t.a, t.b), t.c), hi = simd_max(simd_max(t.a, t.b), t.c)
+            return Double(hi.x) >= area.min.x && Double(lo.x) <= area.max.x && Double(hi.y) >= area.min.y && Double(lo.y) <= area.max.y
+        }
+        var curved = 0.0, total = 0.0
+        for t in tris where t.normal.z > 0.05 {
+            let a = Double(t.area)
+            total += a
+            if t.normal.z < 0.999 { curved += a }
+        }
+        let top = Double(range.max)
+        let flats = Mesh(triangles: tris).flatUpwardFaceHeights().filter { $0 < top - 0.05 && $0 > m.modelBounds.min.z + 0.05 }
+        // A step inside the box the flat-face list can miss (a floor triangle that mostly lies outside it).
+        let stepped = top - Double(range.min) > 0.05
+        return ModelTraits(hasCurvedTop: total > 0 && curved / total > 0.05,
+                           hasCurvedPatches: total > 0 && (curved / total > 0.005 || curved > 200),
+                           hasCavities: !flats.isEmpty || stepped,
+                           topBelowStock: m.stockTop - top > 0.05, touchesBottom: false)
+    }
+
+    /// Full Processing for one area (`Region.isArea`): the clearing, finishing, slots and holes for the features inside
+    /// the box, every operation limited to it (`Operation.areaID`). No facing, cutout or dowels: those are the whole
+    /// part's. In a side-B context the operations are on side B.
+    public static func areaProcessing(_ ctx: CAMContext, area: Region, library: ToolLibrary, material: Material, bits: Bits? = nil) -> [Operation] {
+        let bits = bits ?? Bits(library)
+        func limit(_ o: Operation) -> Operation {
+            var o = o
+            o.areaID = area.id
+            if ctx.side == .b { o.machiningSide = .b }
+            return o
+        }
+        let t = traits(ctx, within: area)
+        var ops: [Operation] = []
+        if t.hasCurvedTop {
+            var r = Operation(kind: .roughing, tool: bits.hog ?? bits.flat, material: material)
+            r.name = "Rough"
+            ops.append(r)
+            if bits.hog != nil { ops.append(finishing(after: r, with: bits.flat, material: material)) }
+            var p = Operation(kind: .parallelFinish, tool: bits.ball, material: material)
+            p.name = "Finish (parallel)"
+            p.rasterAngle = 45
+            p.slopeLimit = 50
+            ops.append(p)
+            var w = Operation(kind: .waterlineFinish, tool: bits.ball, material: material)
+            w.name = "Finish (steep walls)"
+            w.slopeLimit = 50
+            w.cutting.stepdown = 0.3
+            ops.append(w)
+        } else if t.hasCavities || t.topBelowStock {
+            ops += pockets(flat: bits.flat, hog: bits.hog, material: material)
+            if t.hasCurvedPatches {
+                var f = Operation(kind: .parallelFinish, tool: bits.flat, material: material)
+                f.name = "Finish (curves)"
+                f.cutting.stepoverPercent = 10
+                f.boundary = .insideSilhouette
+                f.rasterAngle = 45
+                ops.append(f)
+            }
+        }
+        ops = ops.map(limit)
+        ops += slotting(ctx, library: library, material: material, larger: bits.flat, limit: limit)
+        ops += drilling(ctx, library: library, material: material, within: area).map(limit)
+        return linkUp(ops)
+    }
+
+    /// Adds the area's name to each operation's name ("Pockets · Area 1"), so the operations read apart from the
+    /// whole part's in the list.
+    public static func named(_ ops: [Operation], for area: Region) -> [Operation] {
+        ops.map { o in
+            var o = o
+            if !o.name.hasSuffix(" · \(area.name)") { o.name += " · \(area.name)" }
+            return o
+        }
     }
 
     /// "Full processing": facing → roughing → finishing → cutout with tabs. On a two-sided job: dowel holes, then
@@ -113,10 +195,10 @@ public enum JobTemplates {
     /// Drilling for the model's round holes, one operation per bit: a drill or flat end mill from the library that
     /// makes the hole its own size (never larger, at most 0.5 mm smaller), a drill preferred. Holes no bit fits are left
     /// to the pockets and the cutout.
-    static func drilling(_ ctx: CAMContext, library: ToolLibrary, material: Material) -> [Operation] {
+    static func drilling(_ ctx: CAMContext, library: ToolLibrary, material: Material, within area: Region? = nil) -> [Operation] {
         let tools = (library.tools.isEmpty ? ToolLibrary.starter : library).tools.filter { $0.kind == .drill || $0.kind == .flat }
         var byTool: [(Tool, [Hole])] = []
-        for h in ctx.cachedHoles() {
+        for h in ctx.cachedHoles() where area?.contains(h.center) ?? true {
             let fits = tools.filter { $0.diameter <= h.diameter + 0.05 && $0.diameter >= h.diameter - 0.5 }
             guard let t = fits.min(by: { a, b in
                 (a.kind == .drill ? 0 : 1, abs(a.diameter - h.diameter)) < (b.kind == .drill ? 0 : 1, abs(b.diameter - h.diameter))
@@ -138,7 +220,8 @@ public enum JobTemplates {
     /// Slot operations for slots the pockets' bit is too big for but a smaller flat in the library fits exactly (a 4 mm
     /// slot with a 4 mm bit), largest bit first. Each bit only takes slots its own width (up to the slot tolerance wider),
     /// so a slot is never cut twice. Slots the pockets' own bit fits are cut by the pockets (`narrowSlotPasses`).
-    static func slotting(_ ctx: CAMContext, library: ToolLibrary, material: Material, larger: Tool) -> [Operation] {
+    static func slotting(_ ctx: CAMContext, library: ToolLibrary, material: Material, larger: Tool,
+                         limit: (Operation) -> Operation = { $0 }) -> [Operation] {
         let flats = (library.tools.isEmpty ? ToolLibrary.starter : library).tools
             .filter { $0.kind == .flat && $0.diameter >= 1 && $0.diameter < larger.diameter - 0.05 }
             .sorted { $0.diameter > $1.diameter }
@@ -148,6 +231,7 @@ public enum JobTemplates {
             sizes.append(t.diameter)
             var op = Operation(kind: .slot, tool: t, material: material)
             op.name = String(format: "Slots Ø%g", t.diameter)
+            op = limit(op)
             guard let found = try? ctx.findSlots(op), !found.isEmpty else { continue }
             out.append(op)
         }

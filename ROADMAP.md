@@ -126,6 +126,9 @@ The chip-load calculator is in (`FeedsCalculator.swift`). Loose ends:
   is where the box says, and that SwarfGRBL shows the Z-zero badge SwarfPath's header gives.
 - **Areas from features.** An area is a box drawn by hand. Picking a slot or pocket on the model (or a polygon area)
   would fit features that aren't rectangles or that run diagonally.
+- **Area plans with a bit per feature.** Auto Plan for an area plans what's in the box as one job (pockets, slots,
+  drills, or 3D roughing and finishing). Several areas planned one after another each get their own bits; a combined
+  "plan every area" that shares bits between them would save changes.
 
 - **Tooltips on key settings.** Hover help on the inspector's and tool library's main parameters (stepover, stepdown,
   stock to leave, boundary, chip load, tabs, trench and so on): what each value does and a sensible range.

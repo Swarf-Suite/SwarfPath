@@ -11,16 +11,20 @@ struct AutoPlanSheet: View {
     /// Consecutive operations on the same bit: one G-code file each.
     var runs: [(tool: Tool, ops: [CAMCore.Operation])] {
         var out: [(tool: Tool, ops: [CAMCore.Operation])] = []
-        for op in proposal.operations where op.enabled {
+        for op in (proposal.areaID != nil ? proposal.plan.operations : proposal.operations) where op.enabled {
             if let last = out.last, last.tool.id == op.tool.id { out[out.count - 1].ops.append(op) } else { out.append((op.tool, [op])) }
         }
         return out
     }
 
     var body: some View {
-        let changes = JobTemplates.toolChanges(proposal.operations)
+        let changes = JobTemplates.toolChanges(proposal.areaID != nil ? proposal.plan.operations : proposal.operations)
         VStack(alignment: .leading, spacing: 12) {
-            Text("Auto Plan").font(.headline)
+            Text(proposal.areaName.map { "Auto Plan for \($0)" } ?? "Auto Plan").font(.headline)
+            if let name = proposal.areaName {
+                Text("Only the features inside \(name), with every operation limited to it. The rest of the job is kept as it is.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Text("\(runs.count) bit\(runs.count == 1 ? "" : "s") · \(changes) bit change\(changes == 1 ? "" : "s") · about \(duration(proposal.seconds))")
                 .font(.title3.weight(.semibold))
             Text("Each bit is its own G-code file. SwarfGRBL runs them in order and stops between them to change the bit and re-probe Z.")
@@ -34,7 +38,7 @@ struct AutoPlanSheet: View {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                                     Image(systemName: op.kind.symbol).frame(width: 16)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(op.name + (op.areaID != nil ? " (its area)" : ""))
+                                        Text(op.name + (op.areaID != nil && proposal.areaID == nil ? " (its area)" : ""))
                                         if let why = proposal.plan.reasons[op.id] {
                                             Text(why).font(.caption).foregroundStyle(.secondary)
                                         }
@@ -52,7 +56,10 @@ struct AutoPlanSheet: View {
                 }
             }
             .frame(maxHeight: 420)
-            if proposal.replacing > 0 || proposal.areaOps > 0 {
+            if let name = proposal.areaName, proposal.replacing > 0 {
+                Text("Replaces the \(proposal.replacing) operation\(proposal.replacing == 1 ? "" : "s") already in \(name) (undo with ⌘Z).")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if proposal.areaID == nil, proposal.replacing > 0 || proposal.areaOps > 0 {
                 Text([proposal.replacing > 0 ? "Replaces the \(proposal.replacing) operation\(proposal.replacing == 1 ? "" : "s") in the job (undo with ⌘Z)." : nil,
                       proposal.areaOps > 0 ? "Keeps the \(proposal.areaOps) operation\(proposal.areaOps == 1 ? "" : "s") in areas." : nil]
                     .compactMap { $0 }.joined(separator: " "))

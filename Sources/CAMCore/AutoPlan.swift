@@ -26,15 +26,45 @@ extension CAMContext {
     /// Smallest bit a rest pass is planned with; smaller ones are fragile and slow, so they're left to the user.
     static let autoPlanMinDiameter = 1.5
 
-    /// The plan for this model and stock from the bits in `library`.
-    public func autoPlan(library: ToolLibrary, material: Material) -> AutoPlan {
+    /// The lowest and highest part surface inside `area`, nil when the box holds none of the part.
+    public func heightRange(in area: Region) -> (min: Float, max: Float)? {
+        let g = heights
+        var lo = Float.greatestFiniteMagnitude, hi = -Float.greatestFiniteMagnitude
+        let x0 = Swift.max(0, Int(((area.min.x - g.origin.x) / g.res).rounded(.up)))
+        let x1 = Swift.min(g.width - 1, Int(((area.max.x - g.origin.x) / g.res).rounded(.down)))
+        let y0 = Swift.max(0, Int(((area.min.y - g.origin.y) / g.res).rounded(.up)))
+        let y1 = Swift.min(g.height - 1, Int(((area.max.y - g.origin.y) / g.res).rounded(.down)))
+        guard x0 <= x1, y0 <= y1 else { return nil }
+        for y in y0...y1 {
+            for x in x0...x1 {
+                let h = g[x, y]
+                guard h > Grid2D.none / 2, h < Grid2D.forbidThreshold else { continue }
+                lo = Swift.min(lo, h); hi = Swift.max(hi, h)
+            }
+        }
+        return lo <= hi ? (lo, hi) : nil
+    }
+
+    /// The plan for this model and stock from the bits in `library`. With `area` (a `Region.isArea` id), the plan is for
+    /// the features inside that box only (`JobTemplates.areaProcessing`): every operation is limited to it, and bits
+    /// are chosen for the depth there. An area set to side B only is planned on side B.
+    public func autoPlan(library: ToolLibrary, material: Material, area areaID: UUID? = nil) -> AutoPlan {
+        let area = areaID.flatMap { id in job.regions.first { $0.id == id && $0.isArea } }
+        if let area, area.appliesTo == .b, side == .a, job.activeFlip != nil {
+            return sideB.autoPlan(library: library, material: material, area: area.id)
+        }
         let tools = library.tools.isEmpty ? ToolLibrary.starter.tools : library.tools
         var notes: [String] = []
         var reasons: [UUID: String] = [:]
 
-        // How deep the bits must reach: clearing to the lowest point of the part's top, the cutout through the stock.
+        // How deep the bits must reach: clearing to the lowest point of the part's top (in the area, for an area's plan),
+        // the cutout through the stock.
         var lowest = Float.greatestFiniteMagnitude
-        for h in heights.data where h > Grid2D.none / 2 && h < Grid2D.forbidThreshold { lowest = min(lowest, h) }
+        if let area {
+            if let r = heightRange(in: area) { lowest = r.min }
+        } else {
+            for h in heights.data where h > Grid2D.none / 2 && h < Grid2D.forbidThreshold { lowest = min(lowest, h) }
+        }
         let clearDepth = lowest == .greatestFiniteMagnitude ? 0 : max(0, stockTop - Double(lowest))
         let cutDepth = stockTop + Operation(kind: .cutout, tool: tools[0]).throughDepth
 
@@ -57,13 +87,19 @@ extension CAMContext {
         // Cutout: a flat that reaches through the stock, nearest 6 mm (a wider slot wastes stock, a thinner bit flexes).
         let cutters = flats.filter { reaches($0, .cutout, cutDepth) }
         let cutout = cutters.min { abs($0.diameter - 6) < abs($1.diameter - 6) } ?? flat
-        if cutters.isEmpty {
+        if cutters.isEmpty && area == nil {
             notes.append(String(format: "No flat end mill in the library reaches through the stock (%.1f mm): the cutout uses %@ and warns about the depth.", cutDepth, label(cutout)))
         }
         let hog = usable.filter { $0.kind == .roughing && reaches($0, .pocket, clearDepth) }.max { $0.diameter < $1.diameter }
 
         let bits = JobTemplates.Bits(flat: flat, ball: ball, hog: hog, cutout: cutout)
-        var ops = JobTemplates.fullProcessing(self, library: library, material: material, bits: bits)
+        var ops = area.map { JobTemplates.areaProcessing(self, area: $0, library: library, material: material, bits: bits) }
+            ?? JobTemplates.fullProcessing(self, library: library, material: material, bits: bits)
+        if let area, ops.isEmpty {
+            notes.append(heightRange(in: area) == nil
+                         ? "\(area.name) doesn't cover any of the part: move or redraw the box over the feature."
+                         : "\(area.name) is flat at the top of the stock, with no holes or slots a bit in the library fits: nothing to machine there.")
+        }
         for op in ops {
             reasons[op.id] = switch op.kind {
             case .facing: "The biggest flat end mill, for the fewest passes."
@@ -148,6 +184,7 @@ extension CAMContext {
             }
         }
 
+        if let area { ops = JobTemplates.named(ops, for: area) }
         return AutoPlan(operations: JobTemplates.orderedForFewestToolChanges(ops), reasons: reasons, notes: notes)
     }
 }
