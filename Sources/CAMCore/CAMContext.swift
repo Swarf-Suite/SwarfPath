@@ -594,6 +594,7 @@ public final class CAMContext: @unchecked Sendable {
         }
         tp.start = start
         tp.side = side
+        tp = tightenedLinks(tp, op: op)
         // Last line of defence: a NaN or infinite coordinate must never reach a G-code file.
         for m in tp.moves {
             let ok = m.to.x.isFinite && m.to.y.isFinite && m.to.z.isFinite && m.feed.isFinite
