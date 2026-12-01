@@ -172,8 +172,8 @@ open build/SwarfPath.app</pre>
   <ul>
     <li><b>Type:</b> flat end mill, roughing (hogging) bit, ball nose, bull nose (with corner radius), V-bit (with included angle and tip diameter) or drill.
       <b>Flute style</b> (up-cut, down-cut, compression or straight) is optional; down-cut and straight flutes get a slightly lower recommended chip load.</li>
-    <li><b>Geometry:</b> diameter, flutes, flute length (the cutting length), stick-out and shank diameter. A diagram of the bit labels each
-      dimension with a letter that matches the letter beside its field; hover over a field to highlight its dimension. Stick-out is measured from the collet nut to the tip. SwarfPath warns when a cut would bring the collet within 2 mm of the stock top. A bit whose shank is no wider than its cutter (most end mills, and hogging bits) can cut deeper than its flutes, since the shank follows the cutter down its own slot, so for those the stick-out is the limit. A shank wider than the cutter is kept off the walls above the flutes (see rest machining), and V-bits and drills are warned past their flutes.</li>
+    <li><b>Geometry:</b> diameter, flutes, flute length (the cutting length), length out of the collet and shank diameter. A diagram of the bit labels each
+      dimension with a letter that matches the letter beside its field; hover over a field to highlight its dimension. Length out of the collet is measured from the face of the collet nut to the tip of the bit, as you fit it. SwarfPath warns when a cut would bring the collet within 2 mm of the stock top. A bit whose shank is no wider than its cutter (most end mills, and hogging bits) can cut deeper than its flutes, since the shank follows the cutter down its own slot, so for those the length out of the collet is the limit. If a bit really sticks out further than the library says, tick <b>ignore the collet warning for this operation</b> under the warning in the operation's inspector: it applies to that operation only, and the warning becomes a note. A shank wider than the cutter is kept off the walls above the flutes (see rest machining), and V-bits and drills are warned past their flutes.</li>
     <li><b>Default cutting data</b> (an MDF baseline): spindle speed, feed, plunge, stepdown, stepover and ramp angle. The chip-load readout and warnings help you choose sensible values, and the calculator below does it for you.</li>
     <li><b>Tool number:</b> the T number written to the G-code.</li>
   </ul>
@@ -203,7 +203,7 @@ open build/SwarfPath.app</pre>
       Keep the same XY zero and re-zero Z after the swap; the 3 mm floor skin means a slightly different Z can't leave a step.</li>
     <li>If you change a pocket's or cutout's tool to a hogging bit yourself, SwarfPath sets those skins and offers <b>Add Finishing Pass</b> under the tool.
       Changing it back to another bit clears them.</li>
-    <li>A hogging bit with a 6 mm shank on a 6 mm cutter can cut deeper than its flutes (35 mm, say): the limit is the stick-out, so enter how far it really sticks out of the collet.</li>
+    <li>A hogging bit with a 6 mm shank on a 6 mm cutter can cut deeper than its flutes (35 mm, say): the limit is its length out of the collet, so enter how far it really sticks out.</li>
   </ul>
   <div class="tip">When you edit a tool in the library, open projects that use it pick up the new geometry. Each operation keeps its own feeds and T number,
     so changing the library never silently changes the feeds of an operation you've already tuned.</div>
@@ -222,7 +222,8 @@ open build/SwarfPath.app</pre>
     and a flat that reaches through the stock for the cutout. Then it adds smaller bits only where they're needed: a rest pass with a smaller flat where the
     clearing bit leaves material in corners and slots (up to two per pocket, down to the smallest bit you tick, so a 4&nbsp;mm pocket can be followed by a
     0.9&nbsp;mm one for the insides of letters), and a smaller ball nose where the finish can't follow tight concave curves. A ticked bit that would help but is set
-    to stick out too little for the depth (it needs 2&nbsp;mm between the collet and the stock) is named in the warnings, so you can fix it in the tool library.
+    too short out of the collet for the depth (it needs 2&nbsp;mm between the collet and the stock) isn't used by itself: it's offered under <b>Optional</b> with
+    the collet warning. Tick it if the bit really sticks out that far, which acknowledges the warning for that pass only; or fix its length in the tool library and plan again.
     If a pocket still leaves material that a smaller bit you <i>didn't</i> tick could reach, the plan offers it under <b>Optional: closer to the model</b>, with how
     much more it would clear: tick it to include that pass (small bits are slow, so it's your call). It orders everything for the fewest bit changes. Nothing changes until you've seen the plan: a sheet lists each bit in the order you'll fit it,
     the operations it runs and why it was chosen, the number of bit changes and the estimated run time, and any warnings (no bit long enough, or a slot narrower than

@@ -14,6 +14,13 @@ SwarfPath (was Swarf) now lives at [Swarf-Suite/SwarfPath](https://github.com/Sw
 - ⬜ Share the engine with SwarfEngrave: move what both need from `CAMCore` (tools and tool library, post-processors,
   `GCodeHub`, the V-carve toolpath code) into a package both depend on, as SwarfEngrave's roadmap describes.
 
+## Tool library
+
+- ✅ Collet clearance: Stick-out is now labelled "Length out of collet". Auto Plan offers a bit that's only held back by
+  the collet check as an optional pass with the warning, and ticking it acknowledges that warning for that operation
+  (`Operation.colletAcknowledged`); the inspector has the same tick box under any collet warning.
+- ⬜ Check on the machine that the collet-clearance acknowledgement reads clearly in the Auto Plan sheet and inspector.
+
 ## Two-sided machining
 
 Two-sided (flip) machining is in: dowel holes, side A, a roll about X, then side B (`Flip.swift`). Loose ends:

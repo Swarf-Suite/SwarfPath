@@ -226,6 +226,14 @@ public struct Operation: Codable, Sendable, Identifiable, Equatable {
         get { let v = restExtraStock ?? 0; return v.isFinite ? max(0, v) : 0 }
         set { restExtraStock = newValue > 0 ? newValue : nil }
     }
+    /// The user has seen that this operation cuts deeper than the bit's length out of the collet allows (less 2 mm
+    /// clearance) and accepts it, usually because the bit really sticks out further than the tool library says. The
+    /// collet warning becomes a note. Flute-length warnings still apply. nil = not acknowledged (older projects).
+    public var colletAcknowledged: Bool? = nil
+    public var acceptsColletClearance: Bool {
+        get { colletAcknowledged ?? false }
+        set { colletAcknowledged = newValue ? true : nil }
+    }
     /// Only cut what the operations before it (same side) left: they are simulated, and tool positions whose cutter
     /// would touch none of the stock they leave are skipped. A drill starts its pecks at the surface they leave. An
     /// explicit reference (`restFromOp`, `restFrom`) takes precedence. nil = off (older projects).

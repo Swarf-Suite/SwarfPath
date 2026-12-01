@@ -827,8 +827,19 @@ struct OperationInspector: View {
             LabeledContent("Cutting length", value: String(format: "%.2f m", s.cutLength / 1000))
             LabeledContent("Depth range", value: String(format: "%.2f … %.2f mm", s.bounds.min.z - (model.placed?.stockTop ?? 0), s.bounds.max.z - (model.placed?.stockTop ?? 0)))
             ForEach(tp.notes, id: \.self) { n in Label(n, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary) }
-            ForEach(tp.warnings, id: \.self) { w in Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
+            ForEach(tp.warnings, id: \.self) { w in
+                Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                if CAMContext.isColletWarning(w) { colletAcknowledgement() }
+            }
+            if op.acceptsColletClearance, tp.notes.contains(where: { $0.hasPrefix("Acknowledged:") }) { colletAcknowledgement() }
         }
+    }
+
+    /// Accepts (or withdraws) the collet warning for this operation only.
+    func colletAcknowledgement() -> some View {
+        Toggle("The bit sticks out far enough: ignore the collet warning for this operation", isOn: b(\.acceptsColletClearance))
+            .toggleStyle(.checkbox).font(.caption)
+            .help("Use this when the bit really sticks out further than the tool library says. To fix it for every job, change the bit's length out of the collet in Settings → Tools.")
     }
 
     @ViewBuilder func kindSpecific(_ op: CAMCore.Operation) -> some View {

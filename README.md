@@ -172,7 +172,7 @@ also set climb or conventional cutting, stock to leave, which keep-out regions a
 
 Click **Edit Tool Library…** in an operation's Tool section (or press ⇧⌘T, or open **SwarfPath ▸ Settings ▸ Tool Library**) to add, edit, duplicate or delete tools. Flat, roughing (hogging), ball nose,
 bull nose, V-bit and drill tools are supported, picked from a dialog with a picture of each. Each tool stores its diameter, flute length,
-stick-out, flute style and default cutting data, with a labelled diagram of the bit, and SwarfPath shows the chip load with warnings when values look
+length out of the collet (from the collet nut's face to the tip), flute style and default cutting data, with a labelled diagram of the bit, and SwarfPath shows the chip load with warnings when values look
 risky. A **Feeds & Speeds calculator** (in the library and in each operation) aims for a chip load in the recommended
 range for the bit and material, corrects for chip thinning at light side cuts, and caps the feed at the machine's
 maximum, slowing the spindle to keep the chip load when that limit decides. It also allows for a ball or bull nose
@@ -180,7 +180,8 @@ cutting shallower than its corner (a smaller cutting circle, a thinner chip). Wi
 cutouts and 3D roughing use it: pockets leave 0.3 mm on walls and 3 mm on floors, cutouts stop 3 mm above the stock
 bottom, and a flat bit finishes in a separate file (so Z can be re-zeroed after the swap). Change a pocket's or cutout's
 tool to a hogging bit and SwarfPath offers the finishing pass. A bit whose shank is no wider than its cutter may cut below its
-flutes; its stick-out (collet clearance) is the limit. The library is saved in `~/Library/Application Support/SwarfPath/tools.json`. You can import
+flutes; its length out of the collet (less 2 mm clearance) is the limit. Where a bit really sticks out further than the library says,
+you can acknowledge the collet warning for that one operation (in the operation's inspector, or by ticking it when Auto Plan offers it). The library is saved in `~/Library/Application Support/SwarfPath/tools.json`. You can import
 Fusion 360 tool libraries, and import or export SwarfPath's own JSON.
 
 The starter library includes 6 mm flat and ball-nose compression cutters, smaller flat and ball

@@ -64,11 +64,15 @@ struct AutoPlanSheet: View {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text("\(o.operation.name) with T\(o.operation.tool.number) \(o.operation.tool.name)")
                                         Text(o.reason).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                        if let w = o.colletWarning {
+                                            Label("Collet clearance: " + w, systemImage: "exclamationmark.triangle.fill")
+                                                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                                        }
                                     }
                                 }
                                 .toggleStyle(.checkbox)
                             }
-                            Text("Not counted in the bits, bit changes or time above. Each one adds a bit change.")
+                            Text("Not counted in the bits, bit changes or time above. Each one adds a bit change. Ticking a pass with a collet warning acknowledges it; untick it later in the operation if you change your mind.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         .padding(8)

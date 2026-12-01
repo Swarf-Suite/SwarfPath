@@ -275,13 +275,13 @@ struct ToolEditor: View {
                     }
                 }
                 dim(.fluteLength) { NumberField(title: "Flute length", value: $tool.fluteLength, step: 1, range: 0.5...200) }
-                dim(.stickout) { NumberField(title: "Stick-out", value: $tool.stickout, step: 1, range: 1...200) }
+                dim(.stickout) { NumberField(title: "Length out of collet", value: $tool.stickout, step: 1, range: 1...200) }
                 dim(.shank) { NumberField(title: "Shank Ø", value: $tool.shankDiameter, step: 0.1, range: 0.5...25) }
                 IntField(title: "Flutes", value: $tool.flutes, range: 1...8)
             } header: {
                 Text("Geometry")
             } footer: {
-                Text("Stick-out is measured from the collet nut to the tip. Hover a field to see its dimension.")
+                Text("Length out of collet (C) is measured from the face of the collet nut to the tip of the bit, as you fit it. Auto Plan and the depth warnings keep the nut 2 mm above the stock. Hover a field to see its dimension.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

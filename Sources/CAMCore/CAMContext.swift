@@ -623,6 +623,9 @@ public final class CAMContext: @unchecked Sendable {
         if let w = restWarning(op) { tp.warnings.append(w) }
         if let w = hogSkinWarning(op) { tp.warnings.append(w) }
         if let w = depthWarning(op, depth: stockTop - deepest) { tp.warnings.append(w) }
+        if op.acceptsColletClearance, let w = colletWarning(op.tool, depth: stockTop - deepest) {
+            tp.notes.append("Acknowledged: " + w)
+        }
         lock.lock(); toolpathCache[cacheKey] = tp; lock.unlock()
         progress?(1)
         return tp
@@ -644,16 +647,28 @@ public final class CAMContext: @unchecked Sendable {
         }
     }
 
+    /// Space the collet nut must keep above the stock.
+    public static let colletClearance = 2.0
+
+    /// The collet would come within `colletClearance` of the stock: the cut is deeper than the bit's length out of the
+    /// collet allows. nil when it clears, or when the bit has no length set.
+    public func colletWarning(_ t: Tool, depth: Double) -> String? {
+        let c = Self.colletClearance
+        guard t.stickout.isFinite, t.stickout > 0, depth > t.stickout - c + 0.01 else { return nil }
+        return String(format: "Cut depth %.1f mm leaves the collet less than %.0f mm above the stock: the bit is set to %.1f mm out of the collet. If it really sticks out further, change its length out of the collet in the tool library or acknowledge this warning; otherwise set it further out, or limit the depth.", depth, c, t.stickout)
+    }
+
+    /// Whether a toolpath warning is the collet one (`colletWarning`), which the user can acknowledge per operation.
+    public static func isColletWarning(_ w: String) -> Bool { w.contains("leaves the collet less than") }
+
     /// Too deep for the bit. A shank wider than the cutter can't go below the flutes (except where `toolField` already
     /// keeps it off the model); a shank no wider than the cutter follows it down its own slot, so then the limit is the
-    /// collet: the bit's stick-out, less a little clearance over the surface.
+    /// collet: the bit's length out of the collet, less a little clearance over the surface. With the operation's
+    /// collet warning acknowledged (`Operation.acceptsColletClearance`) only the flute checks apply.
     func depthWarning(_ op: Operation, depth: Double) -> String? {
         guard op.kind != .dowelHoles else { return nil }
         let t = op.tool
-        let colletClearance = 2.0
-        if t.stickout.isFinite && t.stickout > 0 && depth > t.stickout - colletClearance + 0.01 {
-            return String(format: "Cut depth %.1f mm leaves the collet less than %.0f mm above the stock: the bit sticks out only %.1f mm. Set it further out of the collet, or limit the depth.", depth, colletClearance, t.stickout)
-        }
+        if !op.acceptsColletClearance, let w = colletWarning(t, depth: depth) { return w }
         guard depth > t.fluteLength + 0.01 else { return nil }
         let endMill = t.kind.cutsFlat || t.kind == .ball || t.kind == .bullNose
         if endMill && !t.hasWideShank { return nil }

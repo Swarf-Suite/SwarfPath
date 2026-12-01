@@ -15,11 +15,15 @@ public struct AutoPlan: Sendable {
     /// `operations`: each goes in only if the user includes it.
     public var optional: [OptionalPass] = []
 
-    /// A rest pass with a bit that wasn't offered to the plan, run straight after `after`.
+    /// A rest pass the plan doesn't include by itself, run straight after `after`: with a bit that wasn't offered to the
+    /// plan, or with one that is set too short for the depth (`colletWarning`). Including the second kind acknowledges
+    /// its warning: its operation has `acceptsColletClearance` set.
     public struct OptionalPass: Sendable, Identifiable {
         public var operation: Operation
         public var after: UUID
         public var reason: String
+        /// Set when the bit's length out of the collet, as the library has it, is too short for the depth.
+        public var colletWarning: String? = nil
         public var id: UUID { operation.id }
     }
 
@@ -95,6 +99,16 @@ extension CAMContext {
         func reaches(_ t: Tool, _ kind: OperationKind, _ depth: Double) -> Bool {
             depthWarning(Operation(kind: kind, tool: t), depth: depth) == nil
         }
+        // Would reach if the user accepts the collet warning (the bit may stick out further than the library says).
+        func reachesPastCollet(_ t: Tool, _ kind: OperationKind, _ depth: Double) -> Bool {
+            var o = Operation(kind: kind, tool: t)
+            o.acceptsColletClearance = true
+            return depthWarning(o, depth: depth) == nil
+        }
+        func colletReason(_ t: Tool, _ depth: Double) -> String {
+            String(format: "The tool library has it %g mm out of the collet; cutting %.1f mm deep needs %.1f mm (%g mm between the collet and the stock). Tick it if the bit really sticks out that far: you accept the collet warning for this pass.",
+                   t.stickout, depth, depth + Self.colletClearance, Self.colletClearance)
+        }
         func label(_ t: Tool) -> String { String(format: "T%d %@ (Ø%g mm)", t.number, t.name, t.diameter) }
         let usable = tools.filter { $0.diameter <= Self.autoPlanMaxDiameter }
 
@@ -154,14 +168,35 @@ extension CAMContext {
                 cleared.tool = ref
                 let smaller = flats.filter { Self.clearlySmaller($0, than: ref) }
                 var found: (Tool, Double)?
+                var short: (Tool, Double)?
                 for t in smaller {
                     guard let p = restPotential(after: cleared, with: t), p.area >= 5, p.maxThickness >= 0.5 else { continue }
-                    // A bit that would help but is set too short in the library: say what it needs, try the next.
-                    guard reaches(t, root.kind, clearDepth) else { tooShort.insert(t.id); continue }
+                    // A bit that would help but is set too short in the library: try the next, and offer it if none reaches.
+                    guard reaches(t, root.kind, clearDepth) else {
+                        tooShort.insert(t.id)
+                        if short == nil, reachesPastCollet(t, root.kind, clearDepth) { short = (t, p.area) }
+                        continue
+                    }
                     found = (t, p.area)
                     break
                 }
-                guard let (t, area) = found else { break }
+                guard let (t, area) = found else {
+                    if let (t, area) = short {
+                        var rest = root
+                        rest.id = UUID()
+                        rest.name = root.kind == .roughing ? "Rough (rest, Ø\(String(format: "%g", t.diameter)))" : "Pockets (rest, Ø\(String(format: "%g", t.diameter)))"
+                        rest.tool = t
+                        rest.cutting = material.apply(t.defaults)
+                        rest.restFrom = ref
+                        rest.restFromOp = root.id
+                        rest.restExtraStock = nil
+                        rest.acceptsColletClearance = true
+                        optional.append(AutoPlan.OptionalPass(operation: rest, after: after, reason: String(
+                            format: "%@ clears about %.0f mm² in corners and slots the Ø%g mm bit can't reach.", label(t), area, ref.diameter),
+                            colletWarning: colletReason(t, clearDepth)))
+                    }
+                    break
+                }
                 var rest = root
                 rest.id = UUID()
                 rest.name = root.kind == .roughing ? "Rough (rest, Ø\(String(format: "%g", t.diameter)))" : "Pockets (rest, Ø\(String(format: "%g", t.diameter)))"
@@ -181,7 +216,7 @@ extension CAMContext {
             cleared.tool = ref
             // A smaller bit the user didn't offer: the one that clears nearly as much as the best of them, preferring
             // the biggest (sturdier and faster), offered as an optional pass.
-            let candidates = extras.filter { $0.kind == .flat && Self.clearlySmaller($0, than: ref) && reaches($0, root.kind, clearDepth) }
+            let candidates = extras.filter { $0.kind == .flat && Self.clearlySmaller($0, than: ref) && reachesPastCollet($0, root.kind, clearDepth) }
                 .sorted { $0.diameter > $1.diameter }
             let gains = candidates.compactMap { t in restPotential(after: cleared, with: t).flatMap { $0.area >= 5 && $0.maxThickness >= 0.3 ? (t, $0.area) : nil } }
             if let best = gains.map(\.1).max(), let (t, gain) = gains.first(where: { $0.1 >= 0.8 * best }) {
@@ -193,9 +228,11 @@ extension CAMContext {
                 rest.restFrom = ref
                 rest.restFromOp = root.id
                 rest.restExtraStock = nil
+                let short = !reaches(t, root.kind, clearDepth)
+                rest.acceptsColletClearance = short
                 optional.append(AutoPlan.OptionalPass(operation: rest, after: after, reason: String(
                     format: "%@ (not ticked) clears about %.0f mm² more that the Ø%g mm bit can't reach, such as the insides of letters and tight corners. Small bits are slow and fragile.",
-                    label(t), gain, ref.diameter)))
+                    label(t), gain, ref.diameter), colletWarning: short ? colletReason(t, clearDepth) : nil))
                 continue
             }
             let tiny = Tool(name: "reference", kind: .flat, diameter: 1, fluteLength: ref.fluteLength, stickout: ref.stickout, defaults: ref.defaults)
@@ -208,7 +245,7 @@ extension CAMContext {
         if let i = ops.firstIndex(where: { $0.kind == .parallelFinish && $0.restFrom == nil && $0.tool.kind == .ball }), let short = finishShortfall(ops[i]),
            short.maxThickness >= 0.15, short.area >= 10 {
             let fin = ops[i]
-            let smaller = balls.filter { $0.diameter < fin.tool.diameter - 0.5 && reaches($0, .parallelFinish, clearDepth) }
+            let smaller = balls.filter { $0.diameter < fin.tool.diameter - 0.5 && reachesPastCollet($0, .parallelFinish, clearDepth) }
             var pick: Tool?
             for t in smaller {
                 pick = t
@@ -226,16 +263,24 @@ extension CAMContext {
                 rest.restFrom = fin.tool
                 rest.restFromOp = fin.id
                 rest.restExtraStock = nil
-                ops.insert(rest, at: i + 1)
-                reasons[rest.id] = String(format: "The Ø%g mm ball leaves up to %.2f mm in concave curves (about %.0f mm²); this one follows them.", fin.tool.diameter, short.maxThickness, short.area)
+                let why = String(format: "The Ø%g mm ball leaves up to %.2f mm in concave curves (about %.0f mm²); this one follows them.", fin.tool.diameter, short.maxThickness, short.area)
+                if reaches(t, .parallelFinish, clearDepth) {
+                    ops.insert(rest, at: i + 1)
+                    reasons[rest.id] = why
+                } else {
+                    // Only the collet check stands in the way: the user decides.
+                    rest.acceptsColletClearance = true
+                    optional.append(AutoPlan.OptionalPass(operation: rest, after: fin.id, reason: label(t) + ": " + why, colletWarning: colletReason(t, clearDepth)))
+                }
             } else {
                 notes.append(String(format: "The finish leaves up to %.2f mm in concave curves, and the library has no smaller ball nose to follow it.", short.maxThickness))
             }
         }
 
-        for t in flats where tooShort.contains(t.id) && !ops.contains(where: { $0.tool.id == t.id }) {
-            notes.append(String(format: "%@ would clear what the bigger bits leave, but it's set to stick out only %g mm: cutting %.1f mm deep needs at least %.1f mm (2 mm between the collet and the stock). If it can stick out further, change it in the tool library and plan again.",
-                                label(t), t.stickout, clearDepth, clearDepth + 2))
+        for t in flats where tooShort.contains(t.id) && !ops.contains(where: { $0.tool.id == t.id })
+            && !optional.contains(where: { $0.operation.tool.id == t.id }) {
+            notes.append(String(format: "%@ would clear what the bigger bits leave, but it's set to only %g mm out of the collet: cutting %.1f mm deep needs at least %.1f mm (%g mm between the collet and the stock). If it can stick out further, change its length out of the collet in the tool library and plan again.",
+                                label(t), t.stickout, clearDepth, clearDepth + Self.colletClearance, Self.colletClearance))
         }
         if let area {
             ops = JobTemplates.named(ops, for: area)

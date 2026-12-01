@@ -288,6 +288,18 @@ import Testing
         job.operations = [op]
         let w2 = try CAMContext(raw: mesh, job: job).generate(op).warnings
         #expect(w2.contains { $0.contains("collet") })
+        #expect(w2.contains(where: CAMContext.isColletWarning))
+        // Acknowledged for this operation: the warning becomes a note, and old projects decode as not acknowledged.
+        var ack = op
+        ack.acceptsColletClearance = true
+        job.operations = [ack]
+        let tp3 = try CAMContext(raw: mesh, job: job).generate(ack)
+        #expect(!tp3.warnings.contains(where: CAMContext.isColletWarning), "\(tp3.warnings)")
+        #expect(tp3.notes.contains { $0.hasPrefix("Acknowledged: Cut depth") })
+        #expect(try JSONDecoder().decode(Operation.self, from: JSONEncoder().encode(ack)).acceptsColletClearance)
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ack)) as! [String: Any]
+        json.removeValue(forKey: "colletAcknowledged")
+        #expect(try !JSONDecoder().decode(Operation.self, from: JSONSerialization.data(withJSONObject: json)).acceptsColletClearance)
         // A wide shank still can't go below the flutes on a cutout.
         var small = ToolLibrary.starter.tools[0]
         small.diameter = 3; small.shankDiameter = 6; small.fluteLength = 12; small.stickout = 60

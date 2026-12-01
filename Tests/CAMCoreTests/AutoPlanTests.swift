@@ -131,11 +131,29 @@ import simd
         #expect(plan.operations(including: []).count == plan.operations.count)
     }
 
-    /// A ticked bit that would help but is set too short in the library: not used, and the plan says what it needs.
-    @Test func aTooShortBitIsExplained() {
+    /// A ticked bit that would help but is set too short in the library is not used by itself: it's offered as an
+    /// optional pass with the collet warning, and including it acknowledges that warning for that operation only.
+    @Test func aTooShortBitIsOfferedWithItsColletWarning() throws {
         let four = flat(1, 4), stubby = flat(2, 0.9, stickout: 3)
-        let plan = context(Self.letterBlock(), extraTop: 0).autoPlan(library: ToolLibrary(tools: [four, stubby]), material: hardwood)
+        let mesh = Self.letterBlock()
+        let plan = context(mesh, extraTop: 0).autoPlan(library: ToolLibrary(tools: [four, stubby]), material: hardwood)
         #expect(!plan.operations.contains { $0.tool.id == stubby.id })
-        #expect(plan.notes.contains { $0.contains("stick out only 3 mm") }, "\(plan.notes)")
+        let o = try #require(plan.optional.first { $0.operation.tool.id == stubby.id }, "\(plan.notes)")
+        #expect(o.colletWarning?.contains("3 mm out of the collet") == true)
+        #expect(o.operation.acceptsColletClearance)
+        #expect(!plan.notes.contains { $0.contains("out of the collet") }, "\(plan.notes)")
+        #expect(!plan.operations.contains { $0.acceptsColletClearance })
+
+        // Included: no collet warning on its toolpath, a note that it was acknowledged instead, and no gouges.
+        let ops = plan.operations(including: [o.id])
+        var job = context(mesh, extraTop: 0).job
+        job.operations = ops
+        let ctx = CAMContext(raw: mesh, job: job)
+        let tps = try ops.filter(\.enabled).map { try ctx.generate($0) }
+        let tp = try #require(tps.first { $0.id == o.id })
+        #expect(!tp.moves.isEmpty)
+        #expect(!tp.warnings.contains(where: CAMContext.isColletWarning), "\(tp.warnings)")
+        #expect(tp.notes.contains { $0.hasPrefix("Acknowledged:") })
+        #expect(simulate(tps, ctx).gougeCells == 0)
     }
 }
