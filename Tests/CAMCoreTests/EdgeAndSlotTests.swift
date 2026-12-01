@@ -44,6 +44,26 @@ import simd
         }
     }
 
+    /// With a cutout to follow, the pocket still clears the face right to its open edges, but its centre stops at the
+    /// edge: the waste past it is the cutout's.
+    @Test func withACutoutThePocketStopsAtTheEdge() throws {
+        let pocket = CAMCore.Operation(kind: .pocket, tool: flat6)
+        var job = Job()
+        job.quality = .normal
+        job.operations = [pocket, CAMCore.Operation(kind: .cutout, tool: flat6)]
+        let ctx = CAMContext(raw: Self.step(), job: job)
+        let o = ctx.placed.modelBounds.min.xy
+        let tp = try ctx.generate(pocket)
+        let (sim, a) = run([tp], ctx)
+        #expect(a.gougeCells == 0)
+        for p in [V2(59.5, 20), V2(45, 0.5), V2(45, 39.5), V2(59.5, 0.5)] {
+            #expect(sim.stock.nearest(p + o) <= 10.1, "material left at the edge, \(p)")
+        }
+        let limit = Float(max(0, pocket.stockToLeaveXY) + ctx.heights.res + 0.05)
+        let past = tp.moves.filter { $0.kind != .rapid && ctx.silhouetteDistance.sample($0.to.xy) > limit }
+        #expect(past.isEmpty, "\(past.count) cutting moves end more than \(limit) mm past the edge")
+    }
+
     /// Past the edge of a face lower than the cutout's tabs, the pocket stays above the tabs (tab height + 1 mm).
     @Test func neverCutsAwayTheTabs() throws {
         let pocket = CAMCore.Operation(kind: .pocket, tool: flat6)

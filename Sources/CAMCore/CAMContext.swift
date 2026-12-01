@@ -183,9 +183,15 @@ public final class CAMContext: @unchecked Sendable {
     /// How far into an enclosed hole (from its edge) "inside model only" lets this operation's cutter go: a cutter
     /// diameter plus 1 mm, so it can reach across the edge from either side. Only near a wall, though: where the floor
     /// between the hole and the nearest wall is wider than the cutter, it can already reach the edge from the floor.
-    /// How far past an open edge an operation that runs past edges may treat the face as carrying on: far enough for the
-    /// cutter's centre to go 1 mm past the edge.
-    func edgeOverrunBand(_ op: Operation) -> Double { 2 * op.tool.radius + 2 * max(0, op.stockToLeaveXY) + 1 + heights.res }
+    ///
+    /// How far past an open edge an operation that runs past edges may treat the face as carrying on. With a cutout on
+    /// this side, the waste there is the cutout's: the cutter's centre goes only to the edge, so it clears the face right
+    /// to it (corners too) without clearing a band of waste as well. Without one, the centre goes 1 mm past the edge.
+    func edgeOverrunBand(_ op: Operation) -> Double {
+        let cutout = job.operations.contains { $0.enabled && $0.kind == .cutout && $0.machiningSide == side }
+        let s = max(0, op.stockToLeaveXY)
+        return cutout ? op.tool.radius + s + heights.res : 2 * op.tool.radius + 2 * s + 1 + heights.res
+    }
 
     /// Lowest Z a cut past an open edge may reach: above the cutout's tabs (on this side), and never within 1 mm of the
     /// stock bottom, so cutting past the edge of a face that runs down to the bottom never frees the part.
@@ -464,7 +470,7 @@ public final class CAMContext: @unchecked Sendable {
         let conservative = op.kind == .roughing || op.kind == .parallelFinish || op.kind == .waterlineFinish
         let t = op.tool
         let shank = t.hasWideShank ? "|shank\(t.shankDiameter)/\(t.fluteLength)" : ""
-        return "\(conservative)|\(t.kind.cutsFlat ? ToolKind.flat : t.kind)|\(t.diameter)|\(t.cornerRadius)|\(t.vAngle)|\(t.tipDiameter)\(shank)|\(op.stockToLeaveXY)|\(op.stockToLeaveZ)|\(op.boundary)\(op.boundary == .insideSilhouette && op.runsPastOpenEdges ? "+edges\(edgeOverrunFloor(op))" : "")|\(op.boundaryMargin)|\(floorZ(op))|\(regions(for: op).map { "\($0.min)\($0.max)\($0.kind)\(String(describing: $0.protectBelowZ))" })" + drilledHolesKey(op)
+        return "\(conservative)|\(t.kind.cutsFlat ? ToolKind.flat : t.kind)|\(t.diameter)|\(t.cornerRadius)|\(t.vAngle)|\(t.tipDiameter)\(shank)|\(op.stockToLeaveXY)|\(op.stockToLeaveZ)|\(op.boundary)\(op.boundary == .insideSilhouette && op.runsPastOpenEdges ? "+edges\(edgeOverrunFloor(op))/\(edgeOverrunBand(op))" : "")|\(op.boundaryMargin)|\(floorZ(op))|\(regions(for: op).map { "\($0.min)\($0.max)\($0.kind)\(String(describing: $0.protectBelowZ))" })" + drilledHolesKey(op)
     }
 
     /// Tool-tip height field for an operation (cached).
