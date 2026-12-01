@@ -211,7 +211,7 @@ final class ProjectModel: ObservableObject {
     /// -SwarfAutoOps vcarve,cutout (add these operations instead of the full-processing template), -SwarfAutoRest YES (then a
     /// rest-clearing pass after the last pocket or roughing),
     /// -SwarfSelectOp N (1-based), -SwarfView top|iso|front|right, -SwarfKeepOut x0,y0,x1,y1 (adds and selects a keep-out box),
-    /// -SwarfArea x0,y0,x1,y1 (draws a machining area and opens its sheet),
+    /// -SwarfArea x0,y0,x1,y1 (draws a machining area and opens its sheet), -SwarfShowAutoPlanBits YES (opens the bit checklist),
     /// -SwarfMargin mm (stock XY margin), -SwarfFlip YES (two-sided job), -SwarfDowelPicks x,y;x,y (hand-placed dowel
     /// holes, stock space), -SwarfDowelHover x,y with -SwarfMode placeDowel (shows the placement preview there).
     private func runAutomationHooks() {
@@ -231,6 +231,10 @@ final class ProjectModel: ObservableObject {
         if document.mesh != nil, !document.job.regions.contains(where: \.isArea), let k = d.string(forKey: "SwarfArea") {
             let n = k.split(separator: ",").compactMap { Double($0) }
             if n.count == 4 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.addArea(min: V2(n[0], n[1]), max: V2(n[2], n[3])) } }
+        }
+        // -SwarfShowAutoPlanBits YES: opens Auto Plan's bit checklist.
+        if document.mesh != nil, d.bool(forKey: "SwarfShowAutoPlanBits") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.startAutoPlan() }
         }
         // -SwarfSelectStock YES (with -SwarfExactStock YES to switch to an exact size).
         if d.bool(forKey: "SwarfSelectStock") { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.selection = .stock } }
