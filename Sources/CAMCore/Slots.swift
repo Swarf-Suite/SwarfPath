@@ -28,10 +28,16 @@ extension CAMContext {
             let zf = Float(z) + 1e-4
             // Distance from anywhere the grid already lets the cutter go at this level.
             let fromAllowed = DistanceTransform.distance(width: W, height: H, res: res) { T0.data[$0] <= zf }
+            // Distance from material standing above this level. A slot's centre is at least the cutter's smallest radius
+            // (the tip band of a bull nose) from it; the grid is within a cell of the true geometry and `centreLine` moves
+            // a point at most `2 * res`, so cells nearer than that less a few cells can never fit. Without this, every
+            // cell in the band along every wall gets the exact search below, which on a fine grid takes minutes.
+            let fromMaterial = DistanceTransform.distance(width: W, height: H, res: res) { g.data[$0] > Float(z) + 0.01 }
+            let minCentre = Float(op.tool.radius - op.tool.cornerRadius - 4 * res - 0.01)
             var cand: [Int] = []
             for i in 0..<(W * H) {
                 let t = T0.data[i]
-                guard t > zf, t < Grid2D.forbidThreshold, fromAllowed[i] > Float(2.5 * res) else { continue }
+                guard t > zf, t < Grid2D.forbidThreshold, fromAllowed[i] > Float(2.5 * res), fromMaterial[i] >= minCentre else { continue }
                 // The floor here is at or below this level (a cell the slot runs over, not material standing above it).
                 let h = g.data[i]
                 guard h > Grid2D.none / 2, h <= zf else { continue }

@@ -528,60 +528,133 @@ final class ProjectModel: ObservableObject {
         /// An area's own plan: `plan.operations` replace that area's operations, and the rest of the job is kept.
         var areaID: UUID? = nil
         var areaName: String? = nil
+        /// The job's operations the plan keeps: the areas' own, or for an area's plan everything outside it.
+        var kept: [CAMCore.Operation] = []
+
+        /// The job's operations with the plan and the chosen optional passes.
+        func operations(including chosen: Set<UUID>) -> [CAMCore.Operation] {
+            guard !chosen.isEmpty else { return operations }
+            let planned = plan.operations(including: chosen)
+            return areaID != nil ? kept + planned : JobTemplates.orderedForFewestToolChanges(planned + kept)
+        }
     }
     @Published var autoPlanProposal: AutoPlanProposal?
     @Published private(set) var autoPlanning = false
     /// The area being planned, while `autoPlanning` is for one area.
     @Published private(set) var autoPlanningArea: UUID?
 
-    /// Works out a plan from the tool library in the background (with each toolpath generated for the time estimate),
-    /// then shows it in `AutoPlanSheet` before changing anything.
+    /// Auto Plan waiting for the user to tick the bits it may use (`AutoPlanBitsSheet`).
+    struct AutoPlanBitsRequest: Identifiable {
+        let id = UUID()
+        var area: UUID?
+    }
+    @Published var autoPlanBitsRequest: AutoPlanBitsRequest?
+
+    /// Asks which of the library's bits Auto Plan may use, then plans with those. With an empty library (the starter
+    /// bits stand in) it plans straight away.
     func startAutoPlan(area: UUID? = nil) {
+        guard document.mesh != nil, !autoPlanning else { return }
+        if ToolLibraryStore.shared.library.tools.isEmpty { return runAutoPlan(area: area, bits: nil) }
+        autoPlanBitsRequest = AutoPlanBitsRequest(area: area)
+    }
+
+    /// The bits left out of Auto Plan last time, so the same choice comes up next time. Bits added to the library
+    /// since are ticked.
+    static let autoPlanSkippedBitsKey = "SwarfAutoPlanSkippedBits"
+    static var autoPlanSkippedBits: Set<UUID> {
+        get { Set((UserDefaults.standard.stringArray(forKey: autoPlanSkippedBitsKey) ?? []).compactMap(UUID.init(uuidString:))) }
+        set { UserDefaults.standard.set(newValue.map(\.uuidString).sorted(), forKey: autoPlanSkippedBitsKey) }
+    }
+
+    /// Works out a plan in the background from the library's bits in `bits` (all of them when nil), with each toolpath
+    /// generated for the time estimate, then shows it in `AutoPlanSheet` before changing anything. Every bit offered
+    /// costs simulation time (rest passes and finishing try the candidates one by one), so fewer bits plan faster.
+    func runAutoPlan(area: UUID? = nil, bits: Set<UUID>?) {
         guard let mesh = document.mesh, !autoPlanning else { return }
-        let job = self.job, lib = ToolLibraryStore.shared.library, machine = self.machine
-        let material = CAMCore.Material.named(job.stock.materialID)
-        autoPlanning = true
-        if let area, let r = job.regions.first(where: { $0.id == area }) {
-            autoPlanningArea = area
-            Task { [weak self] in
-                let proposal = await Task.detached(priority: .userInitiated) { () -> AutoPlanProposal in
-                    let plan = CAMContext(raw: mesh, job: job).autoPlan(library: lib, material: material, area: area)
-                    var j = job
-                    j.operations = job.operations.filter { $0.areaID != area } + plan.operations
-                    let ctx = CAMContext(raw: mesh, job: j)
-                    let secs = plan.operations.filter(\.enabled).compactMap { try? ctx.generate($0) }
-                        .reduce(0.0) { $0 + $1.stats(rapidRate: machine.rapidRate, acceleration: machine.acceleration).seconds }
-                    return AutoPlanProposal(plan: plan, operations: j.operations, seconds: secs,
-                                            replacing: job.operations.filter { $0.areaID == area }.count, areaOps: 0,
-                                            areaID: area, areaName: r.name)
-                }.value
-                guard let self else { return }
-                self.autoPlanning = false
-                self.autoPlanningArea = nil
-                self.autoPlanProposal = proposal
+        var lib = ToolLibraryStore.shared.library
+        // Bits left unticked may still be suggested as optional passes where the ticked ones can't reach.
+        var extras: [Tool] = []
+        if let bits {
+            let chosen = lib.tools.filter { bits.contains($0.id) }
+            if !chosen.isEmpty {
+                extras = lib.tools.filter { !bits.contains($0.id) }
+                lib.tools = chosen
             }
-            return
         }
-        Task { [weak self] in
-            let proposal = await Task.detached(priority: .userInitiated) { () -> AutoPlanProposal in
-                let plan = CAMContext(raw: mesh, job: job).autoPlan(library: lib, material: material)
-                let areaOps = job.operations.filter { $0.areaID != nil }
-                var j = job
+        let job = self.job, machine = self.machine
+        let material = CAMCore.Material.named(job.stock.materialID)
+        let region = area.flatMap { id in job.regions.first { $0.id == id } }
+        autoPlanning = true
+        autoPlanningArea = region?.id
+        autoPlanStatus = AutoPlanStatus(started: Date(), step: "Working out which bits to use…",
+                                        smallestBit: lib.tools.filter { $0.kind == .flat }.map(\.diameter).min())
+        let report: @MainActor @Sendable (String) -> Void = { [weak self] step in self?.autoPlanStatus?.step = step }
+        let worker = Task.detached(priority: .userInitiated) { () -> AutoPlanProposal? in
+            let plan = CAMContext(raw: mesh, job: job).autoPlan(library: lib, material: material, area: region?.id, extras: extras)
+            if Task.isCancelled { return nil }
+            var j = job
+            let areaOps = job.operations.filter { $0.areaID != nil }
+            if let region {
+                j.operations = job.operations.filter { $0.areaID != region.id } + plan.operations
+            } else {
                 j.operations = JobTemplates.orderedForFewestToolChanges(plan.operations + areaOps)
-                let ctx = CAMContext(raw: mesh, job: j)
-                let secs = j.operations.filter(\.enabled).compactMap { try? ctx.generate($0) }
-                    .reduce(0.0) { $0 + $1.stats(rapidRate: machine.rapidRate, acceleration: machine.acceleration).seconds }
+            }
+            // The run-time estimate generates each new toolpath; with small bits this is the slow part.
+            let ctx = CAMContext(raw: mesh, job: j)
+            let toTime = (region != nil ? plan.operations : j.operations).filter(\.enabled)
+            var secs = 0.0
+            for (i, op) in toTime.enumerated() {
+                await report("Generating toolpaths for the time estimate: \(i + 1) of \(toTime.count), \(op.name) (T\(op.tool.number) Ø\(String(format: "%g", op.tool.diameter)) mm)…")
+                if Task.isCancelled { return nil }
+                if let tp = try? ctx.generate(op) { secs += tp.stats(rapidRate: machine.rapidRate, acceleration: machine.acceleration).seconds }
+            }
+            if Task.isCancelled { return nil }
+            if let region {
                 return AutoPlanProposal(plan: plan, operations: j.operations, seconds: secs,
-                                        replacing: job.operations.count - areaOps.count, areaOps: areaOps.count)
-            }.value
-            guard let self else { return }
+                                        replacing: job.operations.filter { $0.areaID == region.id }.count, areaOps: 0,
+                                        areaID: region.id, areaName: region.name,
+                                        kept: job.operations.filter { $0.areaID != region.id })
+            }
+            return AutoPlanProposal(plan: plan, operations: j.operations, seconds: secs,
+                                    replacing: job.operations.count - areaOps.count, areaOps: areaOps.count, kept: areaOps)
+        }
+        autoPlanTask = worker
+        Task { [weak self] in
+            let proposal = await worker.value
+            guard let self, self.autoPlanTask == worker else { return }
+            self.autoPlanTask = nil
             self.autoPlanning = false
-            self.autoPlanProposal = proposal
+            self.autoPlanningArea = nil
+            self.autoPlanStatus = nil
+            if let proposal { self.autoPlanProposal = proposal }
         }
     }
 
+    /// What Auto Plan is doing while it works, for the progress panel over the viewport.
+    struct AutoPlanStatus {
+        var started: Date
+        var step: String
+        /// The smallest flat bit offered: small bits make the plan and its toolpaths slow, so the panel says so.
+        var smallestBit: Double?
+    }
+    @Published private(set) var autoPlanStatus: AutoPlanStatus?
+    private var autoPlanTask: Task<AutoPlanProposal?, Never>?
+
+    /// Stops Auto Plan; nothing in the job has changed yet.
+    func cancelAutoPlan() {
+        autoPlanTask?.cancel()
+        autoPlanTask = nil
+        autoPlanning = false
+        autoPlanningArea = nil
+        autoPlanStatus = nil
+        showNotice("Auto Plan cancelled. Nothing was changed.")
+    }
+
     /// Replaces the job's operations (except the areas' own) with the plan. Undoable.
-    func applyAutoPlan(_ p: AutoPlanProposal) {
+    func applyAutoPlan(_ p: AutoPlanProposal, including chosen: Set<UUID> = []) {
+        var p = p
+        p.operations = p.operations(including: chosen)
+        p.plan.operations = p.plan.operations(including: chosen)
         updateJob("Auto Plan") { j in
             j.operations = p.operations
             if p.areaID != nil, j.activeFlip != nil { Self.sortByStage(&j.operations) }

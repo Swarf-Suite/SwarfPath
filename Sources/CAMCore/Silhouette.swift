@@ -80,11 +80,14 @@ struct Footprint: Sendable {
                 for i in bins[y * nx + x] {
                     let (a, b, c) = tris[Int(i)]
                     if Footprint.inside(p, a, b, c) { return (0, p) }
-                    for (u, v) in [(a, b), (b, c), (c, a)] {
-                        let q = Footprint.closest(p, u, v)
-                        let d2 = simd_distance_squared(p, q)
-                        if d2 < best { best = d2; bestPoint = q }
-                    }
+                    // The three edges, unrolled: an array literal here allocates per triangle, and this is the hottest loop
+                    // in slot and wall refinement.
+                    let qa = Footprint.closest(p, a, b), da = simd_distance_squared(p, qa)
+                    if da < best { best = da; bestPoint = qa }
+                    let qb = Footprint.closest(p, b, c), db = simd_distance_squared(p, qb)
+                    if db < best { best = db; bestPoint = qb }
+                    let qc = Footprint.closest(p, c, a), dc = simd_distance_squared(p, qc)
+                    if dc < best { best = dc; bestPoint = qc }
                 }
             }
         }

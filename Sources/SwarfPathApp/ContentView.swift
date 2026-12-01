@@ -39,6 +39,14 @@ struct ContentView: View {
                         .id(n.id)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let st = model.autoPlanStatus {
+                    AutoPlanProgressPanel(status: st) { model.cancelAutoPlan() }
+                        .padding(.bottom, 24)
+                        .padding(.horizontal, 24)
+                        .transition(.opacity)
+                }
+            }
             .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
                 guard let p = providers.first else { return false }
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
@@ -89,6 +97,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showExport) { ExportView(model: model) }
         .sheet(item: $model.areaOperationRequest) { req in AreaOperationSheet(model: model, areaID: req.id) }
         .sheet(item: $model.autoPlanProposal) { p in AutoPlanSheet(model: model, proposal: p) }
+        .sheet(item: $model.autoPlanBitsRequest) { r in AutoPlanBitsSheet(model: model, request: r) }
         .alert(sourceChangeTitle, isPresented: Binding(get: { model.sourceChange != nil }, set: { if !$0 { model.sourceChange = nil } }),
                presenting: model.sourceChange) { change in
             Button("Update to New Model") { model.updateFromSource(change) }

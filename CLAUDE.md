@@ -90,7 +90,13 @@ Three targets share one engine:
    `JobTemplates.orderedForFewestToolChanges` (Ordering.swift) regroups a job by tool under fixed ordering rules (the
    sidebar's "Fewer Bit Changes"). `CAMContext.autoPlan(library:material:)` (AutoPlan.swift) is Full Processing with
    bits chosen from the tool library (largest that reach, capped at `autoPlanMaxDiameter`), plus rest passes with
-   smaller bits (down to `autoPlanMinDiameter`) only where real material is left, then ordered for fewest changes.
+   smaller ticked bits (any size; `clearlySmaller`) only where real material is left, then ordered for fewest changes.
+   A helpful bit that is too short for the depth gets a note. `extras` (unticked bits) never go in the plan: the best
+   one for a pocket's leftover becomes an `AutoPlan.optional` pass, which `AutoPlanSheet` offers as a checkbox and
+   `operations(including:)` slots in after the pass it follows.
+   Its cost grows with the library (rest passes and finishing simulate candidates one by one), so the app first asks
+   which bits to use (`AutoPlanBitsSheet` / `AutoPlanBitList`, remembered as `SwarfAutoPlanSkippedBits`) and
+   `ProjectModel.runAutoPlan(area:bits:)` passes only those as the library.
    Areas: a `Region` with `isArea` is ignored by every operation except those whose `Operation.areaID` names it, which
    machine only inside it (like `machineOnly`). `validate` refuses an operation whose area is missing, off, or on the
    other side, rather than letting a small bit machine the whole part. Simulation keep-out checks skip areas.

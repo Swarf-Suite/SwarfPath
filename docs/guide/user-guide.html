@@ -215,10 +215,16 @@ open build/SwarfPath.app</pre>
     facing if the model sits below the stock top, roughing and finishing for curved tops, pockets for cavities, and a cutout with tabs.
     Or click <b>+</b> to add operations yourself. Operations run in list order. Drag them to reorder.</p>
   <p><b>Auto Plan from Tool Library</b> (sidebar, the <b>+</b> menu, or ⇧⌘A) does the same job with bits chosen from your tool library instead of the ones nearest 6&nbsp;mm.
+    First it lists your bits with a checkbox each: untick the ones it shouldn't use (worn bits, ones you don't have in the shop today). Auto Plan tries every ticked bit,
+    so with a big library, ticking only the bits you'd use for the job makes planning much faster. It remembers your choice for next time, and bits you add later start ticked.
+    While it works, a panel at the bottom of the 3D view shows what it's doing and how long it has taken, with <b>Cancel</b> to stop without changing anything.
     It uses the biggest flat end mill (up to 1/2") that reaches the deepest point of the part for clearing, the biggest ball nose that reaches for finishing,
     and a flat that reaches through the stock for the cutout. Then it adds smaller bits only where they're needed: a rest pass with a smaller flat where the
-    clearing bit leaves material in corners and slots (up to two, no smaller than 1.5&nbsp;mm), and a smaller ball nose where the finish can't follow tight
-    concave curves. It orders everything for the fewest bit changes. Nothing changes until you've seen the plan: a sheet lists each bit in the order you'll fit it,
+    clearing bit leaves material in corners and slots (up to two per pocket, down to the smallest bit you tick, so a 4&nbsp;mm pocket can be followed by a
+    0.9&nbsp;mm one for the insides of letters), and a smaller ball nose where the finish can't follow tight concave curves. A ticked bit that would help but is set
+    to stick out too little for the depth (it needs 2&nbsp;mm between the collet and the stock) is named in the warnings, so you can fix it in the tool library.
+    If a pocket still leaves material that a smaller bit you <i>didn't</i> tick could reach, the plan offers it under <b>Optional: closer to the model</b>, with how
+    much more it would clear: tick it to include that pass (small bits are slow, so it's your call). It orders everything for the fewest bit changes. Nothing changes until you've seen the plan: a sheet lists each bit in the order you'll fit it,
     the operations it runs and why it was chosen, the number of bit changes and the estimated run time, and any warnings (no bit long enough, or a slot narrower than
     your smallest bit). <b>Use This Plan</b> replaces the job's operations, except those limited to areas, which it keeps. Undo with ⌘Z.
     Each bit becomes its own G-code file; SwarfGRBL runs the files as a group and stops between them for the bit change and Z re-probe.</p>
@@ -407,7 +413,7 @@ open build/SwarfPath.app</pre>
   <ol class="steps">
     <li>Click <b>Machine Area</b> in the toolbar (or <b>Machining Area</b> under <b>Regions</b>, or the dashed-box tool in the viewport strip, ⌥⌘A) and drag a box over the feature.</li>
     <li>In the sheet that opens, choose how to machine it:
-      <b>Auto Plan</b> works out the operations for what's in the box and picks the bits from your tool library, with rest passes in smaller bits, and shows you the plan before anything changes;
+      <b>Auto Plan</b> works out the operations for what's in the box and picks the bits from the ones you tick in your tool library, with rest passes in smaller bits, and shows you the plan before anything changes;
       <b>Full Processing</b> adds the Full Processing operations for what's in the box, without facing or a cutout;
       <b>One Operation</b> adds the operation and bit you choose, and shows their feeds and speeds in the stock's material.</li>
     <li>To add more later, select the area and click <b>Auto Plan This Area…</b>, <b>Full Processing in This Area</b> or <b>Machine This Area…</b>, or right-click it in the sidebar. To move an existing operation into an area, use <b>Machine only in</b> in the operation's inspector.</li>

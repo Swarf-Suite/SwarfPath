@@ -11,6 +11,26 @@ public struct AutoPlan: Sendable {
     public var reasons: [UUID: String]
     /// What the plan couldn't do with the bits in the library.
     public var notes: [String]
+    /// Passes with bits the user left out of planning that would clear what the plan's bits can't reach. Not in
+    /// `operations`: each goes in only if the user includes it.
+    public var optional: [OptionalPass] = []
+
+    /// A rest pass with a bit that wasn't offered to the plan, run straight after `after`.
+    public struct OptionalPass: Sendable, Identifiable {
+        public var operation: Operation
+        public var after: UUID
+        public var reason: String
+        public var id: UUID { operation.id }
+    }
+
+    /// `operations` with the chosen optional passes added, each after the pass it follows.
+    public func operations(including chosen: Set<UUID>) -> [Operation] {
+        var ops = operations
+        for o in optional where chosen.contains(o.id) {
+            if let i = ops.firstIndex(where: { $0.id == o.after }) { ops.insert(o.operation, at: i + 1) } else { ops.append(o.operation) }
+        }
+        return ops
+    }
 
     /// The bits in the order they're fitted.
     public var bits: [Tool] {
@@ -22,9 +42,11 @@ public struct AutoPlan: Sendable {
 
 extension CAMContext {
     /// Largest bit used for clearing and finishing: bigger ones in a library are usually surfacing bits.
-    static let autoPlanMaxDiameter = 12.8
-    /// Smallest bit a rest pass is planned with; smaller ones are fragile and slow, so they're left to the user.
-    static let autoPlanMinDiameter = 1.5
+    public static let autoPlanMaxDiameter = 12.8
+    /// Whether `t` is clearly smaller than `ref`, so a rest pass with it is worth a bit change.
+    static func clearlySmaller(_ t: Tool, than ref: Tool) -> Bool {
+        t.diameter < ref.diameter - 0.5 || t.diameter <= ref.diameter * 0.75
+    }
 
     /// The lowest and highest part surface inside `area`, nil when the box holds none of the part.
     public func heightRange(in area: Region) -> (min: Float, max: Float)? {
@@ -48,10 +70,12 @@ extension CAMContext {
     /// The plan for this model and stock from the bits in `library`. With `area` (a `Region.isArea` id), the plan is for
     /// the features inside that box only (`JobTemplates.areaProcessing`): every operation is limited to it, and bits
     /// are chosen for the depth there. An area set to side B only is planned on side B.
-    public func autoPlan(library: ToolLibrary, material: Material, area areaID: UUID? = nil) -> AutoPlan {
+    /// `extras` are bits the user left out of planning: where the plan's smallest bit leaves real material in a
+    /// pocket, the best of them is offered as an optional pass (`AutoPlan.optional`) rather than used.
+    public func autoPlan(library: ToolLibrary, material: Material, area areaID: UUID? = nil, extras: [Tool] = []) -> AutoPlan {
         let area = areaID.flatMap { id in job.regions.first { $0.id == id && $0.isArea } }
         if let area, area.appliesTo == .b, side == .a, job.activeFlip != nil {
-            return sideB.autoPlan(library: library, material: material, area: area.id)
+            return sideB.autoPlan(library: library, material: material, area: area.id, extras: extras)
         }
         let tools = library.tools.isEmpty ? ToolLibrary.starter.tools : library.tools
         var notes: [String] = []
@@ -117,6 +141,8 @@ extension CAMContext {
         }
 
         // Smaller flats where the clearing leaves material in corners and slots: up to two rest passes per clearing.
+        var optional: [AutoPlan.OptionalPass] = []
+        var tooShort = Set<UUID>()
         for root in ops where (root.kind == .pocket || root.kind == .roughing) && root.restFrom == nil {
             let series = ops.filter { $0.id == root.id || $0.restFromOp == root.id }
             var ref = series.map(\.tool).min { $0.diameter < $1.diameter }!
@@ -126,10 +152,14 @@ extension CAMContext {
             for _ in 0..<(root.kind == .pocket ? 2 : 1) {
                 var cleared = root
                 cleared.tool = ref
-                let smaller = flats.filter { $0.diameter < ref.diameter - 0.5 && $0.diameter >= Self.autoPlanMinDiameter && reaches($0, root.kind, clearDepth) }
+                let smaller = flats.filter { Self.clearlySmaller($0, than: ref) }
                 var found: (Tool, Double)?
                 for t in smaller {
-                    if let p = restPotential(after: cleared, with: t), p.area >= 5, p.maxThickness >= 0.5 { found = (t, p.area); break }
+                    guard let p = restPotential(after: cleared, with: t), p.area >= 5, p.maxThickness >= 0.5 else { continue }
+                    // A bit that would help but is set too short in the library: say what it needs, try the next.
+                    guard reaches(t, root.kind, clearDepth) else { tooShort.insert(t.id); continue }
+                    found = (t, p.area)
+                    break
                 }
                 guard let (t, area) = found else { break }
                 var rest = root
@@ -149,6 +179,25 @@ extension CAMContext {
             guard root.kind == .pocket else { continue }
             var cleared = root
             cleared.tool = ref
+            // A smaller bit the user didn't offer: the one that clears nearly as much as the best of them, preferring
+            // the biggest (sturdier and faster), offered as an optional pass.
+            let candidates = extras.filter { $0.kind == .flat && Self.clearlySmaller($0, than: ref) && reaches($0, root.kind, clearDepth) }
+                .sorted { $0.diameter > $1.diameter }
+            let gains = candidates.compactMap { t in restPotential(after: cleared, with: t).flatMap { $0.area >= 5 && $0.maxThickness >= 0.3 ? (t, $0.area) : nil } }
+            if let best = gains.map(\.1).max(), let (t, gain) = gains.first(where: { $0.1 >= 0.8 * best }) {
+                var rest = root
+                rest.id = UUID()
+                rest.name = "Pockets (rest, Ø\(String(format: "%g", t.diameter)))"
+                rest.tool = t
+                rest.cutting = material.apply(t.defaults)
+                rest.restFrom = ref
+                rest.restFromOp = root.id
+                rest.restExtraStock = nil
+                optional.append(AutoPlan.OptionalPass(operation: rest, after: after, reason: String(
+                    format: "%@ (not ticked) clears about %.0f mm² more that the Ø%g mm bit can't reach, such as the insides of letters and tight corners. Small bits are slow and fragile.",
+                    label(t), gain, ref.diameter)))
+                continue
+            }
             let tiny = Tool(name: "reference", kind: .flat, diameter: 1, fluteLength: ref.fluteLength, stickout: ref.stickout, defaults: ref.defaults)
             if let p = restPotential(after: cleared, with: tiny), p.area >= 20, p.maxThickness >= 1 {
                 notes.append(String(format: "%@: about %.0f mm² is narrower than the smallest bit used (Ø%g mm). Add a smaller bit by hand if it matters.", root.name, p.area, ref.diameter))
@@ -184,7 +233,16 @@ extension CAMContext {
             }
         }
 
-        if let area { ops = JobTemplates.named(ops, for: area) }
-        return AutoPlan(operations: JobTemplates.orderedForFewestToolChanges(ops), reasons: reasons, notes: notes)
+        for t in flats where tooShort.contains(t.id) && !ops.contains(where: { $0.tool.id == t.id }) {
+            notes.append(String(format: "%@ would clear what the bigger bits leave, but it's set to stick out only %g mm: cutting %.1f mm deep needs at least %.1f mm (2 mm between the collet and the stock). If it can stick out further, change it in the tool library and plan again.",
+                                label(t), t.stickout, clearDepth, clearDepth + 2))
+        }
+        if let area {
+            ops = JobTemplates.named(ops, for: area)
+            for i in optional.indices { optional[i].operation = JobTemplates.named([optional[i].operation], for: area)[0] }
+        }
+        var plan = AutoPlan(operations: JobTemplates.orderedForFewestToolChanges(ops), reasons: reasons, notes: notes)
+        plan.optional = optional
+        return plan
     }
 }

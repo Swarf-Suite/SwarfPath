@@ -9,10 +9,10 @@ import simd
     let lib = ToolLibrary.starter
     let hardwood = Material.named("hardwood")
 
-    func context(_ mesh: Mesh) -> CAMContext {
+    func context(_ mesh: Mesh, extraTop: Double = 2) -> CAMContext {
         var job = Job()
         job.quality = .draft
-        job.stock.extraTop = 2
+        job.stock.extraTop = extraTop
         return CAMContext(raw: mesh, job: job)
     }
 
@@ -84,5 +84,58 @@ import simd
         // One rest roughing at most, and no complaint about curves a flat can't reach.
         #expect(plan.operations.filter { $0.kind == .roughing && $0.restFrom != nil }.count <= 1)
         #expect(plan.notes.isEmpty, "\(plan.notes)")
+    }
+
+    /// With only some of the library's bits ticked (the app's bit list before planning), the plan uses only those.
+    @Test func usesOnlyTheTickedBits() throws {
+        let ticked = Set(lib.tools.filter { ($0.kind == .flat && $0.diameter < 6.2) || $0.number == 7 }.map(\.id))
+        let plan = context(AreaOperationTests.slottedBoard())
+            .autoPlan(library: ToolLibrary(tools: lib.tools.filter { ticked.contains($0.id) }), material: hardwood)
+        #expect(!plan.operations.isEmpty)
+        #expect(plan.operations.allSatisfy { ticked.contains($0.tool.id) }, "\(plan.operations.map { "\($0.name) T\($0.tool.number)" })")
+    }
+
+    /// A pocket around a raised block with a 1.2 mm slot in it, like the inside of a raised letter: a 4 mm bit
+    /// clears the pocket and can't enter the slot. Planned with the stock flush with the top, like a keyring.
+    static func letterBlock() -> Mesh {
+        FinishDirectionTests.heightSolid(w: 80, d: 60, step: 0.25) { x, y in
+            if x >= 19.5 && x <= 20.75 && y >= 12 && y <= 18 { return 18.5 }
+            return x >= 12 && x <= 28 && y >= 10 && y <= 20 ? 20 : 18.5
+        }
+    }
+    func flat(_ n: Int, _ d: Double, stickout: Double = 12) -> Tool {
+        Tool(number: n, name: "\(d) mm", kind: .flat, diameter: d, fluteLength: stickout - 2, stickout: stickout,
+             defaults: lib.tools[0].defaults)
+    }
+
+    /// A ticked bit under 1.5 mm is used for the rest pass where it's the only one that fits.
+    @Test func aSmallTickedBitTakesTheRest() throws {
+        let four = flat(1, 4), small = flat(2, 0.9)
+        let plan = context(Self.letterBlock(), extraTop: 0).autoPlan(library: ToolLibrary(tools: [four, small]), material: hardwood)
+        let rest = try #require(plan.operations.first { $0.kind == .pocket && $0.restFromOp != nil })
+        #expect(rest.tool.id == small.id)
+        #expect(plan.optional.isEmpty)
+    }
+
+    /// A smaller bit that wasn't ticked is offered as an optional pass, not used, and goes in after the pass it
+    /// follows when chosen.
+    @Test func anUntickedSmallerBitIsOptional() throws {
+        let four = flat(1, 4), small = flat(2, 0.9)
+        let plan = context(Self.letterBlock(), extraTop: 0).autoPlan(library: ToolLibrary(tools: [four]), material: hardwood, extras: [small])
+        #expect(!plan.operations.contains { $0.tool.id == small.id })
+        let o = try #require(plan.optional.first)
+        #expect(o.operation.tool.id == small.id)
+        let ops = plan.operations(including: [o.id])
+        let i = try #require(ops.firstIndex { $0.id == o.id })
+        #expect(ops[i - 1].id == o.after)
+        #expect(plan.operations(including: []).count == plan.operations.count)
+    }
+
+    /// A ticked bit that would help but is set too short in the library: not used, and the plan says what it needs.
+    @Test func aTooShortBitIsExplained() {
+        let four = flat(1, 4), stubby = flat(2, 0.9, stickout: 3)
+        let plan = context(Self.letterBlock(), extraTop: 0).autoPlan(library: ToolLibrary(tools: [four, stubby]), material: hardwood)
+        #expect(!plan.operations.contains { $0.tool.id == stubby.id })
+        #expect(plan.notes.contains { $0.contains("stick out only 3 mm") }, "\(plan.notes)")
     }
 }

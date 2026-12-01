@@ -119,8 +119,11 @@ The chip-load calculator is in (`FeedsCalculator.swift`). Loose ends:
 
 - **Auto Plan on the machine.** Run an Auto Plan job with a rest pass (e.g. the slotted neck board: 1/4" clearing, 1/8"
   rest) on the FoxAlien as a SwarfGRBL file group, and check the run-time estimate against the real time.
-- **Auto Plan choices.** It takes the biggest bit that reaches. A setting to prefer a bit (or to leave bits out of
-  planning, such as ones that are worn) would help once real libraries grow.
+- **Auto Plan choices.** It takes the biggest bit that reaches. Bits can now be left out (the checkbox list before
+  planning, remembered between runs); a way to *prefer* a bit among the ticked ones is still open.
+- **Small-bit detail on the machine.** Rest pockets now go down to the smallest ticked bit (0.9 mm after 4 mm), and
+  unticked smaller bits are offered as optional passes. Cut the keyring test with 4 mm → 0.9 mm (→ 0.5 mm) and check
+  the small bits' feeds, the time estimate, and that the leftovers note matches what's really left.
 
 - **Areas on the machine.** Cut a neck blank with a truss-rod slot area (1/8" bit) on the FoxAlien and check the slot
   is where the box says, and that SwarfGRBL shows the Z-zero badge SwarfPath's header gives.

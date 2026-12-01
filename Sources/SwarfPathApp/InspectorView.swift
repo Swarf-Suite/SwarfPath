@@ -473,6 +473,7 @@ struct AreaOperationSheet: View {
     @State private var choice: Choice = .autoPlan
     @State private var kind: OperationKind = .pocket
     @State private var toolID: UUID?
+    @State private var autoPlanBits = AutoPlanBitList.initialChoice()
 
     enum Choice: String, CaseIterable, Identifiable {
         case autoPlan, fullProcessing, single
@@ -507,6 +508,12 @@ struct AreaOperationSheet: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             Text(choice.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if choice == .autoPlan, !tools.tools.isEmpty {
+                AutoPlanBitList(chosen: $autoPlanBits)
+                if let p = AutoPlanBitList.problem(autoPlanBits) {
+                    Label(p, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                }
+            }
             if choice == .single { Form {
                 Picker("Operation", selection: $kind) {
                     ForEach(Self.kinds) { k in Label(k.displayName, systemImage: k.symbol).tag(k) }
@@ -529,13 +536,17 @@ struct AreaOperationSheet: View {
                     let t = tools.tools.first { $0.id == toolID }
                     dismiss()
                     switch choice {
-                    case .autoPlan: model.startAutoPlan(area: areaID)
+                    case .autoPlan:
+                        if tools.tools.isEmpty { model.runAutoPlan(area: areaID, bits: nil) } else {
+                            AutoPlanBitList.remember(autoPlanBits)
+                            model.runAutoPlan(area: areaID, bits: autoPlanBits)
+                        }
                     case .fullProcessing: model.addFullProcessing(area: areaID)
                     case .single: model.addOperation(kind, tool: t, area: areaID)
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(area == nil || (choice == .single && toolID == nil) || (choice == .autoPlan && model.autoPlanning))
+                .disabled(area == nil || (choice == .single && toolID == nil) || (choice == .autoPlan && (model.autoPlanning || (!tools.tools.isEmpty && AutoPlanBitList.problem(autoPlanBits) != nil))))
             }
         }
         .padding(20)
