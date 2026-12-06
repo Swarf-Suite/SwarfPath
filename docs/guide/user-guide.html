@@ -295,6 +295,9 @@ open build/SwarfPath.app</pre>
     A <b>finishing pass</b> then follows the true outline and removes that last 0.5 mm skin at a much deeper <b>Finish depth of cut</b>,
     4× the roughing stepdown by default. With a 2 mm stepdown, the finishing pass takes 8 mm per pass. Because it only removes 0.5 mm sideways, the load stays light and the edge
     comes out clean. If you change the finish depth, a <b>4×</b> button puts it back to the default.</p>
+  <p>The finishing pass doesn't stop on the finished edge. Stopping and lifting there would leave a small mark where the cut ends.
+    Instead, after its last lap it carries on a few millimetres past where the lap ended, easing away from the part by the 0.5 mm it just
+    removed, into the slot the roughing passes already cut. It lifts out from there.</p>
   <h3>Wide trench for chip clearance</h3>
   <p>Off by default. In a deep cut the slot is only as wide as the cutter, so chips pack in, get cut again and heat the bit.
     Tick <b>Wide trench</b> (Chip clearance) and every roughing level is cut twice: first a pass further out from the part,

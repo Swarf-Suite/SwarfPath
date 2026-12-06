@@ -549,7 +549,7 @@ import simd
             let z = (m.to.z * 100).rounded() / 100
             if abs(d - (R + 0.5)) < 0.2 { if m.to.z == prevZ { roughZ.insert(z) } }
             else if abs(d - R) < 0.2 { if m.to.z == prevZ { finishZ.insert(z) } }
-            else { Issue.record("Cut at unexpected offset \(d)") }
+            else if d < R - 0.2 || d > R + 0.7 { Issue.record("Cut at unexpected offset \(d)") }  // between: the lead-out
         }
         // Roughing: 18.3 mm in 2 mm-or-less passes → 10 levels. Finishing: 8 mm-or-less → 3 levels.
         #expect(roughZ.count == 10)
@@ -557,7 +557,10 @@ import simd
         #expect(finishZ.min() == -0.3 && roughZ.min() == -0.3)
         // Roughing all comes before finishing (single outer loop).
         let firstFinish = tp.moves.firstIndex { $0.kind == .feed && abs(Double(ctx.silhouetteDistance.sample($0.to.xy)) - R) < 0.2 && $0.to.z < 17 }!
-        let lastRough = tp.moves.lastIndex { $0.kind == .feed && abs(Double(ctx.silhouetteDistance.sample($0.to.xy)) - (R + 0.5)) < 0.2 }!
+        // (The finish's lead-out ends back at the roughing offset: only look before its final lift.)
+        let finalLift = tp.moves.lastIndex { $0.kind == .feed }!
+        let leadOut = tp.moves[..<finalLift].lastIndex { $0.kind == .feed && abs(Double(ctx.silhouetteDistance.sample($0.to.xy)) - R) < 0.05 }!
+        let lastRough = tp.moves[..<leadOut].lastIndex { $0.kind == .feed && abs(Double(ctx.silhouetteDistance.sample($0.to.xy)) - (R + 0.5)) < 0.2 }!
         #expect(lastRough < firstFinish)
         // Tabs survive in both passes: the 4 tabs reach tab height on the finished outline.
         let finishAtTab = tp.moves.filter { $0.kind == .feed && abs(Double(ctx.silhouetteDistance.sample($0.to.xy)) - R) < 0.2 && abs($0.to.z - op.tabs.height) < 1e-6 }
@@ -565,6 +568,38 @@ import simd
         var sim = StockSimulator(stockSize: ctx.placed.stockSize, resolution: 0.25)
         sim.run([tp])
         #expect(sim.analyze(model: ctx.placed, tolerance: 0.1).gougeCells == 0)
+    }
+
+    /// The finishing pass doesn't stop and lift on the finished wall: it runs on past the end of its last lap,
+    /// easing out by the allowance into the roughing slot, and lifts from there.
+    @Test(arguments: [CutDirection.climb, .conventional])
+    func finishLeadsOffTheWallIntoTheRoughingSlot(direction: CutDirection) throws {
+        let round = STL.merge([STL.dome(radius: 20, segments: 180, rings: 8, center: V2(30, 30)),
+                               STL.box(V3(1, 1, 1), at: V3(30, 30, -10))])
+        for mesh in [STL.box(V3(60, 40, 18)), round] {
+            var op = Operation(kind: .cutout, tool: ToolLibrary.starter.tools[0], material: .named("mdf"))
+            op.direction = direction
+            op.tabs.countPerLoop = 4
+            var job = Job(); job.quality = .draft; job.operations = [op]
+            let ctx = CAMContext(raw: mesh, job: job)
+            let tp = try ctx.generate(op)
+            let R = op.tool.radius, allowance = op.cutoutFinishSettings.allowance
+            let bottom = ctx.cutoutBottom(op)
+            // The last cut before the final lift is at the bottom (or over a tab, if the lap ended at one), an
+            // allowance off the finished wall.
+            let lift = try #require(tp.moves.lastIndex { $0.kind == .feed })
+            let end = tp.moves[lift]
+            #expect(end.to.z >= bottom - 1e-6 && end.to.z <= op.tabs.height + 1e-6)
+            let d = Double(ctx.silhouetteDistance.sample(end.to.xy))
+            #expect(abs(d - (R + allowance)) < 0.1, "lifts \(d - R) mm off the wall")
+            // Nothing in the finishing moves comes closer to the part than the finished wall.
+            for m in tp.moves where m.kind == .feed {
+                #expect(Double(ctx.silhouetteDistance.sample(m.to.xy)) > R - 0.15)
+            }
+            var sim = StockSimulator(stockSize: ctx.placed.stockSize, resolution: 0.2)
+            sim.run([tp])
+            #expect(sim.analyze(model: ctx.placed, tolerance: 0.1).gougeCells == 0)
+        }
     }
 
     @Test func finishCanBeTurnedOff() throws {

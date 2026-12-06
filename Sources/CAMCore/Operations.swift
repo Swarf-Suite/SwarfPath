@@ -836,14 +836,14 @@ extension CAMContext {
         let noRoom = trenchExtra > 1e-6 ? outer.filter(\.isEmpty).count : 0
 
         // Holes before outer profiles (parts stay held longest); within each, roughing before finishing.
-        var jobs: [(passes: [(loop: Loop, snap: Double)], levels: [Double])] = []
+        var jobs: [(passes: [(loop: Loop, snap: Double)], levels: [Double], finish: Bool)] = []
         for hole in [true, false] {
             for (i, l) in roughLoops.enumerated() where (l.signedArea > 0) == hole {
                 let own = (l, finishing ? allowance + 1 : max(10, op.tool.radius * 4))
-                jobs.append((outer[i].map { ($0.loop, base + $0.offset + 1) } + [own], roughZ))
+                jobs.append((outer[i].map { ($0.loop, base + $0.offset + 1) } + [own], roughZ, false))
             }
             if finishing {
-                for l in finishLoops where (l.signedArea > 0) == hole { jobs.append(([(l, 1)], finishZ)) }
+                for l in finishLoops where (l.signedArea > 0) == hole { jobs.append(([(l, 1)], finishZ, true)) }
             }
         }
 
@@ -885,6 +885,32 @@ extension CAMContext {
             }
         }
 
+        /// Carries on along a finishing loop from `s0` for a few millimetres, moving smoothly sideways (away from the
+        /// part, the way the silhouette distance grows) until the cutter sits `allowance` off the finished wall, where
+        /// the roughing passes already cut. The part only ever gets further away, so it can't gouge.
+        func leadOut(_ t: Tabbed, from s0: Double, z: Double) {
+            let L = min(t.P / 4, max(R, 4 * allowance))
+            guard L > 1e-6 else { return }
+            let g = silhouetteDistance
+            func normal(at s: Double) -> V2 {
+                let d = t.path.point(at: s + 0.05) - t.path.point(at: s - 0.05)
+                let len = simd_length(d)
+                return len > 1e-12 ? V2(-d.y, d.x) / len : V2(0, 0)
+            }
+            let pEnd = t.path.point(at: s0), nEnd = normal(at: s0)
+            let side: Double = g.sample(pEnd + nEnd * allowance) >= g.sample(pEnd - nEnd * allowance) ? 1 : -1
+            var params = t.path.samples(from: s0, to: s0 + L, breaks: t.breaks).map(\.0)
+            let n = max(8, Int(ceil(L / 0.25)))
+            params += (1..<n).map { s0 + L * Double($0) / Double(n) }
+            params = Array(Set(params)).sorted()
+            for s in params.dropFirst() {
+                let u = min(1, max(0, (s - s0) / L))
+                let w = u * u * (3 - 2 * u)  // smoothstep: leaves the wall tangentially
+                let p = t.path.point(at: s) + normal(at: s) * (side * allowance * w)
+                b.cut(V3(p, max(z, t.tabZ(s))))
+            }
+        }
+
         for (li, job) in jobs.enumerated() {
             try Task.checkCancellation()
             let loops = job.passes.map { p -> (Loop, Double) in (op.direction == .conventional ? p.loop.reversed() : p.loop, p.snap) }
@@ -911,6 +937,9 @@ extension CAMContext {
                     cursor += rampLen + t.P
                     zPrev = z
                 }
+                // Finishing: stopping on the finished wall and lifting there leaves a mark. Run on past the end of the
+                // last lap while easing off the wall by the allowance, into the slot the roughing left, then lift.
+                if job.finish { leadOut(t, from: cursor, z: zPrev) }
             } else {
                 // Trench: at each level, the outer passes and then the one at the part. Between passes the tool stays
                 // down, crossing at the last level that is cleared all the way across (raised over any tab). The pass at
