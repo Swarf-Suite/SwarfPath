@@ -104,6 +104,9 @@ public enum FeedsCalculator {
         return max(0.05, min(sd, tool.fluteLength > 0 ? tool.fluteLength : sd))
     }
 
+    /// Where in the chip-load range feeds aim for plastics that melt (0 = low end, 1 = high end).
+    public static let meltTarget = 0.8
+
     /// Fastest plunge the calculator suggests (mm/min).
     public static let maxPlunge = 800.0
 
@@ -160,7 +163,10 @@ public enum FeedsCalculator {
 
     public static func calculate(_ r: Request) -> Result {
         let range = recommendedRange(tool: r.tool, material: r.material)
-        let target = range.lowerBound + (range.upperBound - range.lowerBound) * min(1, max(0, r.target))
+        // Plastics that melt want a thick chip to carry the heat away: aim near the top of the range. The spindle starts
+        // at its fastest and slows to keep that chip when the machine's feed runs out, rather than the feed dropping.
+        let aim = r.material.meltsWhenRubbing ? max(r.target, Self.meltTarget) : r.target
+        let target = range.lowerBound + (range.upperBound - range.lowerBound) * min(1, max(0, aim))
         // A shallow ball cuts with a smaller circle: the sideways engagement is measured against that, and its chip is
         // thinner again by Deff / D.
         let deff = effectiveDiameter(tool: r.tool, axialDepth: r.axialDepth)

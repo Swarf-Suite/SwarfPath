@@ -122,6 +122,16 @@ The chip-load calculator is in (`FeedsCalculator.swift`). Loose ends:
 - **Stick-out is per tool, not per setup.** The collet warning uses the tool library's stick-out; if a bit is set
   further out for a deep job, the library has to be edited.
 
+## V-bit outlines and plastics
+
+V-Bit Outline, countersinks and the PVC material are in. Loose ends:
+
+- **Try it on real pickguard sheet.** Check that the bevel's bottom edge comes out on size, that the onion skin trims cleanly, and that
+  the melt-aware feeds (spindle down to 8,000 rpm before the feed rises) don't melt PVC with a 2-flute 90° bit. Tune `meltTarget`.
+- **The app's Pickguard setup button** only splits the holes into a straight-bit cutout; it doesn't add the Drill for screw holes.
+- **Countersinks need round holes.** Slots and odd shapes are left alone; a countersink at a hand-placed point isn't possible yet.
+- **Air blast (M7/M8)** per operation would help clear plastic chips.
+
 ## App
 
 - **Auto Plan on the machine.** Run an Auto Plan job with a rest pass (e.g. the slotted neck board: 1/4" clearing, 1/8"

@@ -966,10 +966,14 @@ struct OperationInspector: View {
                 Text("Each hole you click gets a partner mirrored across the stock's centre line (front to back), so the pair lines up again after the stock is rolled over. Green spots are clear of the part and the cutout; red ones aren't and can't be used. Click a hole again to remove it. With none placed, SwarfPath puts one beyond each end of the part, or the best mirrored pair if the ends have no room.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+        case .vOutline:
+            vOutlineSections(op)
         case .cutout:
             Section("Cutout") {
                 NumberField(title: "Cut below stock", value: b(\.throughDepth), step: 0.1, range: 0...5)
-                Toggle("Also cut internal holes", isOn: b(\.cutHoles))
+                Picker("Cut", selection: b(\.edges)) {
+                    ForEach(CutEdges.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
                 Picker("Direction", selection: b(\.direction)) {
                     Text("Climb").tag(CutDirection.climb)
                     Text("Conventional").tag(CutDirection.conventional)
@@ -1008,28 +1012,117 @@ struct OperationInspector: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Section("Holding tabs") {
-                Toggle("Tabs", isOn: b(\.tabs.enabled))
-                if op.tabs.enabled {
-                    if op.tabs.manualPositions.isEmpty {
-                        IntField(title: "Tabs per loop", value: b(\.tabs.countPerLoop), range: 1...24)
-                    }
-                    NumberField(title: "Width", value: b(\.tabs.width), step: 0.5, range: 1...100)
-                    NumberField(title: "Height", value: b(\.tabs.height), step: 0.25, range: 0.2...50)
-                    Picker("Shape", selection: b(\.tabs.shape)) {
-                        Text("Triangular (ramped)").tag(TabShape.triangular)
-                        Text("Rectangular").tag(TabShape.rectangular)
-                    }
-                    NumberField(title: "Skip loops shorter than", value: b(\.tabs.minLoopLength), step: 5, range: 0...1000, digits: 0)
-                    HStack {
-                        Button { model.mode = .placeTab } label: { Label("Place tabs by clicking", systemImage: "pin") }
-                        if !op.tabs.manualPositions.isEmpty {
-                            Text("\(op.tabs.manualPositions.count) placed").foregroundStyle(.secondary)
-                            Button("Clear") { b(\.tabs.manualPositions).wrappedValue = [] }
-                        }
+            tabsSection(op)
+        }
+    }
+
+    @ViewBuilder func vOutlineSections(_ op: CAMCore.Operation) -> some View {
+        let v = op.vOutlineSettings
+        let thick = model.placed?.stockTop ?? 0
+        let tanH = op.tool.vHalfTan
+        Section("V-Bit Outline") {
+            if op.tool.kind != .vBit {
+                Label("Choose a V-bit for this operation.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            Picker("Mode", selection: b(\.vOutlineSettings.mode)) {
+                ForEach(VOutlineMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Picker("Cut", selection: b(\.edges)) {
+                ForEach(CutEdges.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            Picker("Direction", selection: b(\.direction)) {
+                Text("Climb").tag(CutDirection.climb)
+                Text("Conventional").tag(CutDirection.conventional)
+            }
+            .pickerStyle(.segmented)
+            switch v.mode {
+            case .bevel:
+                NumberField(title: "Cut below stock", value: b(\.throughDepth), step: 0.1, range: 0...5)
+                Toggle("Onion skin instead of tabs", isOn: b(\.vOutlineSettings.onionSkin))
+                if v.onionSkin {
+                    NumberField(title: "Skin", value: b(\.vOutlineSettings.onionSkinThickness), unit: "mm", step: 0.05, range: 0.05...2)
+                }
+                let depth = thick - (v.onionSkin ? v.onionSkinThickness : 0)
+                LabeledContent("Bevel", value: String(format: "%.1f° from vertical, %.2f mm wide", op.tool.vAngle / 2, max(0, depth) * tanH))
+                Text(v.onionSkin
+                     ? "The point follows the outline at the skin's height, so the edge is bevelled from there to the top. Snap the part free and trim the skin."
+                     : "The point follows the outline at the bottom of the stock, so the part's bottom face is exact and the edge is bevelled up to the top. Roughing passes stay the finishing allowance outside; the finishing pass takes the bevel in one pass.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            case .chamfer:
+                NumberField(title: "Chamfer width", value: b(\.vOutlineSettings.chamferWidth), unit: "mm", step: 0.1, range: 0.05...20)
+                NumberField(title: "Chamfer depth", value: Binding(get: { v.chamferWidth / tanH },
+                                                                  set: { b(\.vOutlineSettings.chamferWidth).wrappedValue = $0 * tanH }),
+                            unit: "mm", step: 0.1, range: 0.05...50)
+                Text(String(format: "One pass along the top edge of a part already cut out: the bit's point runs on the wall %.2f mm down, leaving a %.1f° chamfer.", v.chamferWidth / tanH, op.tool.vAngle / 2))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        if v.mode == .bevel {
+            Section("Finishing pass") {
+                Toggle("Rough, then finish", isOn: b(\.cutoutFinishSettings.enabled))
+                if op.cutoutFinishSettings.enabled {
+                    NumberField(title: "Roughing leaves", value: b(\.cutoutFinishSettings.allowance), step: 0.1, range: 0.05...5)
+                    NumberField(title: "Finish depth of cut", value: b(\.finishStepdown), step: 0.5, range: 0.1...100)
+                }
+            }
+        }
+        Section("Countersink screw holes") {
+            Toggle("Countersink screw holes", isOn: b(\.vOutlineSettings.countersink))
+            if v.countersink {
+                NumberField(title: "Holes up to", value: b(\.vOutlineSettings.countersinkMaxHole), unit: "mm", step: 0.5, range: 1...20)
+                NumberField(title: "Head diameter", value: b(\.vOutlineSettings.headDiameter), unit: "mm", step: 0.5, range: 1...30)
+                Picker("Countersink angle", selection: b(\.vOutlineSettings.countersinkAngle)) {
+                    ForEach(VOutlineSettings.countersinkAngles, id: \.self) { Text(String(format: "%g°", $0)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                NumberField(title: "Max into spoilboard", value: b(\.vOutlineSettings.maxIntoSpoilboard), unit: "mm", step: 0.25, range: 0...5)
+                if op.tool.kind == .vBit && op.tool.vAngle > v.countersinkAngle + 0.5 {
+                    Label(String(format: "A %g° bit is too wide for a %g° countersink.", op.tool.vAngle, v.countersinkAngle),
+                          systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                }
+                Text(abs(op.tool.vAngle - v.countersinkAngle) < 0.5
+                     ? "Round through-holes up to this size get a countersink cut with one plunge, before the outline is cut so the part is still held. The point may go into the spoilboard, but no further than the limit."
+                     : "Round through-holes up to this size get a countersink: the bit is narrower than the countersink, so its point traces the cone in fine steps. This runs before the outline, while the part is still held. The point may go into the spoilboard, but no further than the limit.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        Section("Pickguards") {
+            Button { model.cutHolesWithStraightBit(op.id) } label: { Label("Cut Holes with a Straight Bit", systemImage: "square.dashed") }
+            Text("Sets this operation to the outline only and adds a cutout before it that cuts the holes (pickup and control cavities) with a flat bit, so their walls are straight. With countersinks on, the screw holes are countersunk by this operation.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        if useTabsSection(op) { tabsSection(op) }
+    }
+
+    func useTabsSection(_ op: CAMCore.Operation) -> Bool {
+        op.vOutlineSettings.mode == .bevel && !op.vOutlineSettings.onionSkin
+    }
+
+
+    @ViewBuilder func tabsSection(_ op: CAMCore.Operation) -> some View {
+        Section("Holding tabs") {
+            Toggle("Tabs", isOn: b(\.tabs.enabled))
+            if op.tabs.enabled {
+                if op.tabs.manualPositions.isEmpty {
+                    IntField(title: "Tabs per loop", value: b(\.tabs.countPerLoop), range: 1...24)
+                }
+                NumberField(title: "Width", value: b(\.tabs.width), step: 0.5, range: 1...100)
+                NumberField(title: "Height", value: b(\.tabs.height), step: 0.25, range: 0.2...50)
+                Picker("Shape", selection: b(\.tabs.shape)) {
+                    Text("Triangular (ramped)").tag(TabShape.triangular)
+                    Text("Rectangular").tag(TabShape.rectangular)
+                }
+                NumberField(title: "Skip loops shorter than", value: b(\.tabs.minLoopLength), step: 5, range: 0...1000, digits: 0)
+                HStack {
+                    Button { model.mode = .placeTab } label: { Label("Place tabs by clicking", systemImage: "pin") }
+                    if !op.tabs.manualPositions.isEmpty {
+                        Text("\(op.tabs.manualPositions.count) placed").foregroundStyle(.secondary)
+                        Button("Clear") { b(\.tabs.manualPositions).wrappedValue = [] }
                     }
                 }
             }
         }
     }
+
 }

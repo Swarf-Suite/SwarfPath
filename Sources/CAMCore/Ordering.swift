@@ -19,7 +19,8 @@ extension JobTemplates {
 
     /// True for a cutout that cuts the part free (not one that stops above the stock bottom or at a depth limit).
     static func cutsFree(_ op: Operation) -> Bool {
-        op.kind == .cutout && !(op.stockToLeaveZ > 0) && op.maxDepth == nil
+        op.kind.cutsProfile && !(op.stockToLeaveZ > 0) && op.maxDepth == nil
+            && !(op.kind == .vOutline && (op.vOutlineSettings.onionSkin || op.vOutlineSettings.mode == .chamfer))
     }
 
     /// Clears bulk material that a 3D finish relies on being gone.

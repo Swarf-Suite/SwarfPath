@@ -66,16 +66,17 @@
     <li><span>7</span>The tool library</li>
     <li><span>8</span>Operations</li>
     <li><span>9</span>Cutouts, finishing passes and tabs</li>
-    <li><span>10</span>Peck drilling</li>
-    <li><span>11</span>Two-sided machining</li>
-    <li><span>12</span>V-carving</li>
-    <li><span>13</span>Keep-out regions</li>
-    <li><span>14</span>Simulation and checks</li>
-    <li><span>15</span>Exporting G-code</li>
-    <li><span>16</span>Running the job</li>
-    <li><span>17</span>Troubleshooting</li>
-    <li><span>18</span>Command line</li>
-    <li><span>19</span>Keyboard shortcuts</li>
+    <li><span>10</span>V-bit outlines, chamfers and countersinks</li>
+    <li><span>11</span>Peck drilling</li>
+    <li><span>12</span>Two-sided machining</li>
+    <li><span>13</span>V-carving</li>
+    <li><span>14</span>Keep-out regions</li>
+    <li><span>15</span>Simulation and checks</li>
+    <li><span>16</span>Exporting G-code</li>
+    <li><span>17</span>Running the job</li>
+    <li><span>18</span>Troubleshooting</li>
+    <li><span>19</span>Command line</li>
+    <li><span>20</span>Keyboard shortcuts</li>
   </ol>
 
   <h2 style="margin-top:18pt">1 · Before you start</h2>
@@ -148,7 +149,7 @@ open build/SwarfPath.app</pre>
   <h2 style="margin-top:16pt">5 · Stock, material and work zero</h2>
   <p>Select <b>Stock &amp; Work Zero</b> in the sidebar.</p>
   <ul>
-    <li><b>Material:</b> MDF, plywood, softwood, hardwood, acrylic, HDPE, foam or aluminium. The material scales each tool's default speeds and feeds (for example hardwood: feed and plunge ×0.8, stepdown ×0.75). Changing it later leaves existing operations as they are, and a banner offers to rescale them all.</li>
+    <li><b>Material:</b> MDF, plywood, softwood, hardwood, acrylic, PVC, HDPE, foam or aluminium. The material scales each tool's default speeds and feeds (for example hardwood: feed and plunge ×0.8, stepdown ×0.75). Changing it later leaves existing operations as they are, and a banner offers to rescale them all.</li>
     <li><b>Size</b>: <b>Model + margins</b> sizes the stock automatically from the XY margin and any extra on top or below. <b>Exact size</b> takes your real blank: Length (X) left to right, Width (Y) front to back and Depth (Z), its thickness. Switching to Exact size starts from the current stock size, and SwarfPath warns you if the model doesn't fit.</li>
     <li><b>Vertical</b> places the model at the top, centre or bottom of the stock. <b>Offset X / Y</b> shifts it within the blank.</li>
     <li><b>Work zero</b>: pick one of 9 points on the stock, and set <b>Z zero</b> to the stock top or the bed. SwarfPath's default is the <b>centre of the left edge, top of stock</b>. Toolpaths start from the work zero, so the preview, the simulation and the G-code all begin at the point you choose.</li>
@@ -243,10 +244,11 @@ open build/SwarfPath.app</pre>
     <tr><td>3D Roughing</td><td>Removing bulk material from curved shapes layer by layer, leaving stock for finishing. If a 3D finish follows and its cutter can't get as low as the roughing cutter did (a big flat end mill in a cove a smaller bit went into), roughing stays higher there, and only there, so the finish takes off every roughing step and leaves no shelves. A note under the operation says how much higher, over how large an area, and why.</td></tr>
     <tr><td>3D Finish – Parallel</td><td>Smooth surfaces with a ball nose or an end mill, in raster passes. Optionally only on slopes below a set angle. With <b>Automatic direction</b> (on for new operations) the passes run the way the surface curves most and step over the way it is straightest, so neighbouring passes leave the smallest ridges: the curve from a neck's fretboard face to its headstock face, with the neck along X, is cut along X, and a flat end mill then leaves no ridges at all. The direction is snapped to X or Y when it is within 10°. Where no direction is better (a dome, a flat top) the <b>Otherwise</b> angle is used. A note under the operation says which direction it chose and why. A warning says if the cutter is too big or too flat to reach the bottom of a concave curve, such as a cove.</td></tr>
     <tr><td>3D Finish – Waterline</td><td>Steep walls, using constant-height contours. Optionally only on slopes above a set angle.</td></tr>
-    <tr><td>V-Carve</td><td>Lettering and logos with a V-bit (see chapter 12).</td></tr>
-    <tr><td>Drill (Peck)</td><td>Round holes that match the tool size (see chapter 10).</td></tr>
+    <tr><td>V-Carve</td><td>Lettering and logos with a V-bit (see chapter 13).</td></tr>
+    <tr><td>Drill (Peck)</td><td>Round holes that match the tool size (see chapter 11).</td></tr>
     <tr><td>Cutout (Profile)</td><td>Cutting the part free with tabs (see chapter 9).</td></tr>
-    <tr><td>Dowel Holes (Flip)</td><td>Registration holes for machining both sides (see chapter 11).</td></tr>
+    <tr><td>V-Bit Outline</td><td>Bevelled edges on sheet parts such as pickguards, top-edge chamfers and countersunk screw holes (see chapter 10).</td></tr>
+    <tr><td>Dowel Holes (Flip)</td><td>Registration holes for machining both sides (see chapter 12).</td></tr>
   </table>
   <h3>Settings every operation has</h3>
   <ul>
@@ -289,7 +291,9 @@ open build/SwarfPath.app</pre>
   <h2>9 · Cutouts, finishing passes and tabs</h2>
   <figure><img src="../screenshot-cutout.png" alt="Cutout settings"><figcaption>A cutout seen from above, with its chip-clearance and holding-tab settings.</figcaption></figure>
   <p>The cutout follows the outside of the model, offset by the tool radius, and goes through the stock by <b>Cut below stock</b> (0.3 mm by default).
-    <b>Also cut internal holes</b> cuts through-openings first, while the part is still held at the edges.</p>
+    <b>Cut</b> chooses <b>Outline and holes</b> (holes go first, while the part is still held at the edges), <b>Outline only</b> or
+    <b>Holes only</b>. Holes only is how a pickguard gets straight-walled pickup routes before a V-bit bevels the outside (chapter 10).</p>
+  <p>A cutout positions its bit as a flat cutter. With a V-bit it warns you and suggests <b>V-Bit Outline</b> instead.</p>
   <h3>Rough, then finish</h3>
   <p>On by default. The <b>roughing</b> passes cut at your normal stepdown but stay <b>0.5 mm</b> (<b>Roughing leaves</b>) off the part.
     A <b>finishing pass</b> then follows the true outline and removes that last 0.5 mm skin at a much deeper <b>Finish depth of cut</b>,
@@ -323,7 +327,48 @@ open build/SwarfPath.app</pre>
 </section>
 
 <section class="chapter">
-  <h2>10 · Peck drilling</h2>
+  <h2>10 · V-bit outlines, chamfers and countersinks</h2>
+  <p><b>V-Bit Outline</b> cuts the edge of a part with a V-bit, so the edge comes out bevelled. It's made for pickguards and other thin sheet.</p>
+  <h3>Bevel through</h3>
+  <p>The bit cuts right through the sheet with its point on the outline at the bottom. The bottom face is exactly the part's size; the
+    top face is set in by the sheet thickness × tan(half the bit angle). The inspector shows the result, for example
+    "Bevel 45.0° from vertical, 2.30 mm wide at the top" for a 90° bit in 2.3 mm sheet.</p>
+  <ul>
+    <li>A V-bit's angle is its <b>included</b> angle: a 90° bit leaves a 45° bevel, a 60° bit 30°, a 45° bit 22.5°.</li>
+    <li>Roughing passes stay <b>Roughing leaves</b> outside the outline (less with a narrow bit, so no loose sliver is left between
+      the cuts). The finishing pass cuts the bevel, then eases off into the roughing slot before lifting, as a cutout does.</li>
+    <li><b>Cut below stock</b> moves the path out to match, so the bottom edge is still exact.</li>
+    <li><b>Onion skin</b> leaves a thin floor (0.2 mm by default) instead of tabs. Tabs mark a visible edge on thin plastic; snap the part
+      free and trim the skin with a knife.</li>
+  </ul>
+  <h3>Chamfer top edge</h3>
+  <p>One pass along the top edge of a part already cut out with a flat bit. Set the <b>chamfer width</b> (or its depth: the other follows
+    from the bit angle). No tabs are needed.</p>
+  <h3>Pickguards: straight holes, bevelled outline</h3>
+  <p>Pickup and control cavities are better cut with straight walls. Set the V-Bit Outline's <b>Cut</b> to <b>Outline only</b> and add a
+    Cutout set to <b>Holes only</b> with a flat bit before it, or click <b>Cut holes with a straight bit</b>, which does both. A new V-Bit
+    Outline starts on Outline only when the part has holes.</p>
+  <h3>Countersunk screw holes (optional)</h3>
+  <p>Tick <b>Countersink screw holes</b> and round through-holes up to <b>Holes up to</b> (5 mm) get a countersink of
+    <b>Head diameter</b> (6 mm) and <b>Countersink angle</b> (82° for imperial screws such as #4 pickguard screws, 90° for metric), in the
+    same run with the same bit. Those holes are left out of a Holes only cutout.</p>
+  <ul>
+    <li>A bit with the countersink's angle plunges once. A narrower bit (45°, 60°) traces the cone in fine steps. A wider bit can't
+      make the shape and the operation stops with an error: a 90° bit can't cut the default 82° countersink, so set the angle to 90°
+      (an 82° screw head still seats on the rim of a 90° countersink).</li>
+    <li>The point may go into the spoilboard, up to <b>Max into spoilboard</b> (1 mm); a countersink that would need more comes out smaller,
+      with a warning. These plunges don't raise the below-stock warning.</li>
+    <li>The countersink only makes the cone. If no Drill (or Holes only cutout with a smaller bit) bores the hole, a note says so.</li>
+  </ul>
+  <h3>Plastics that melt</h3>
+  <p>PVC, acrylic and HDPE melt when the bit rubs instead of cutting. For these materials a new operation slows the spindle (to no less than
+    8,000 rpm) until each chip is near the thick end of the bit's range, and only then raises the feed. So a two-flute bit runs at a
+    lower spindle speed than a single-flute one for the same feed. Thin chips get a "risk of melting" warning, and a cutout whose
+    finishing pass takes less than 0.3 mm is warned too, because a thin skin melts rather than cuts. Blow chips clear if you can.</p>
+</section>
+
+<section class="chapter">
+  <h2>11 · Peck drilling</h2>
   <p><b>Drill (Peck)</b> finds round vertical holes in the model and drills the ones that match the tool, within
     <b>Hole size match ±</b> (0.5 mm by default). Holes of other sizes are listed in a warning. Larger through holes are cut by the cutout,
     and larger blind holes need a pocket.</p>
@@ -338,7 +383,7 @@ open build/SwarfPath.app</pre>
 </section>
 
 <section class="chapter">
-  <h2>11 · Two-sided machining (flip)</h2>
+  <h2>12 · Two-sided machining (flip)</h2>
   <p>Some parts need work on both faces, such as a guitar body with a carved top and control cavities in the back, or a neck.
     SwarfPath machines them in four steps. The stock is located by two dowels, so the X/Y zero never changes.</p>
   <ol class="steps">
@@ -390,7 +435,7 @@ open build/SwarfPath.app</pre>
 </section>
 
 <section class="chapter">
-  <h2>12 · V-carving</h2>
+  <h2>13 · V-carving</h2>
   <p><b>V-Carve</b> engraves with a V-bit. The bit follows the centre line of each shape and goes deeper where the shape is wider,
     so edges and corners stay sharp. <b>Engrave</b> chooses what is carved:</p>
   <ul>
@@ -402,7 +447,7 @@ open build/SwarfPath.app</pre>
 </section>
 
 <section class="chapter">
-  <h2>13 · Keep-out regions</h2>
+  <h2>14 · Keep-out regions</h2>
   <p>Keep-out boxes protect features you don't want milled, or cover clamps.</p>
   <ol class="steps">
     <li>Click the draw-keep-out tool in the viewport strip (or the button next to <b>Regions</b>, ⌥⌘K) and drag a box in the 3D view.</li>
@@ -410,7 +455,7 @@ open build/SwarfPath.app</pre>
     <li>In the inspector, set exact coordinates, switch the type to <b>Machine only within</b> (which limits operations to the inside of the box), or turn on <b>Allow cutting down to a height</b> to protect only what's below a set Z.</li>
   </ol>
   <p>The cutter stays a full radius away from keep-outs in every operation except cutouts. The simulator reports any keep-out violations.
-    In a two-sided job, <b>Side</b> chooses whether a box applies to side A, side B or both (see chapter 11).</p>
+    In a two-sided job, <b>Side</b> chooses whether a box applies to side A, side B or both (see chapter 12).</p>
 
   <h3>Areas with their own operations</h3>
   <p>Some features need a different bit from the rest of the part. A truss-rod slot, for example, is narrower than the bit that cuts out the neck.</p>
@@ -426,7 +471,7 @@ open build/SwarfPath.app</pre>
   <p>Areas are blue. They limit only their own operations, so the neck's roughing still cuts over the slot. Draw a keep-out as well if the other operations must stay out.
     An operation whose area is deleted, turned off or set to the other side is refused instead of cutting the whole part.</p>
 
-  <h2 style="margin-top:16pt">14 · Simulation and checks</h2>
+  <h2 style="margin-top:16pt">15 · Simulation and checks</h2>
   <p>Click <b>Simulate</b> (⌘R) to remove material from a virtual block of stock. Use the scrubber or play button to watch the job. Below the scrubber you'll see:</p>
   <ul>
     <li><b>Gouges</b>: places cut deeper than the model, shown in red. A good job says <b>No gouges</b>.</li>
@@ -438,7 +483,7 @@ open build/SwarfPath.app</pre>
 </section>
 
 <section class="chapter">
-  <h2>15 · Exporting G-code</h2>
+  <h2>16 · Exporting G-code</h2>
   <figure class="w85"><img src="../screenshot-export.png" alt="Export sheet"><figcaption>The export sheet, with a preview of the G-code.</figcaption></figure>
   <ol class="steps">
     <li>Click <b>Export G-code</b> (⌘E). Check the machine, the list of files, the stock size, the zero point and the run time.</li>
@@ -447,7 +492,7 @@ open build/SwarfPath.app</pre>
   </ol>
   <p>Machines without a tool changer (GRBL and Duet profiles by default) get <b>one file per tool</b>, numbered in the order they run. Other machines get a single file with tool-change commands where the controller supports them.</p>
 
-  <h2 style="margin-top:16pt">16 · Running the job</h2>
+  <h2 style="margin-top:16pt">17 · Running the job</h2>
   <ol class="steps">
     <li>Fix the stock down, keeping clamps outside the toolpaths (or covered by keep-outs).</li>
     <li>Fit the first tool. Jog to the <b>work zero shown in the setup sheet</b> (by default the centre of the stock's left edge) and set X and Y zero.</li>
@@ -459,7 +504,7 @@ open build/SwarfPath.app</pre>
 </section>
 
 <section class="chapter compact">
-  <h2>17 · Troubleshooting</h2>
+  <h2>18 · Troubleshooting</h2>
   <table>
     <tr><th style="width:36%">Problem</th><th>What to try</th></tr>
     <tr><td>"Operation produced no toolpath" or "Nothing to clear"</td><td>The tool may be too big for the feature, or the boundary excludes it. Try a smaller tool, or change the Area boundary.</td></tr>
@@ -471,7 +516,7 @@ open build/SwarfPath.app</pre>
     <tr><td>Model too small or large</td><td>It was probably modelled in inches or metres. Set the scale under Model &amp; Orientation.</td></tr>
   </table>
 
-  <h2 style="margin-top:16pt">18 · Command line</h2>
+  <h2 style="margin-top:16pt">19 · Command line</h2>
   <p><code>swarfpath-cli</code> runs the same engine without the app:</p>
 <pre>swift build -c release
 .build/release/swarfpath-cli model.stl --out ./gcode --simulate --png preview.png
@@ -485,7 +530,7 @@ open build/SwarfPath.app</pre>
     <code>--trench &lt;x&gt;</code> (cutouts rough a slot <i>x</i> × the tool diameter wide),
     <code>--trench-feed &lt;x&gt;</code> (feed of its second pass, default 1.25×).</p>
 
-  <h2 style="margin-top:16pt">19 · Keyboard shortcuts</h2>
+  <h2 style="margin-top:16pt">20 · Keyboard shortcuts</h2>
   <table>
     <tr><th>Action</th><th>Shortcut</th><th>Action</th><th>Shortcut</th></tr>
     <tr><td>Import STL</td><td>⇧⌘I</td><td>Lay flat</td><td>⌥⌘L</td></tr>

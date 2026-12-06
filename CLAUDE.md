@@ -82,8 +82,14 @@ Three targets share one engine:
    - **Hogging bits** (`.roughing`, cut like a flat) leave skins (`Operation.applyHogSkins`), and
      `JobTemplates.finishing(after:)` adds the flat pass that follows. A cutout's `stockToLeaveZ` means "stop above the
      bottom" (`cutoutBottom`).
+   - **Profiles.** Cutout and `.vOutline` (V-Bit Outline: bevel through or chamfer top edge) share `cutout()` and `cutsProfile`.
+     `profileOffset(op)` is the cutter's centre offset from the outline (the radius for a cutout; for a V-bit, the point on the
+     outline at `cutoutBottom`). `Operation.edges` (`CutEdges`, replacing `cutHoles`) picks outline, holes or both.
+     Countersink.swift adds optional countersinks on small round holes; their planned dips into the spoilboard skip the
+     below-stock warning.
    - **Feeds and speeds** (FeedsCalculator.swift) come from a chip-load table for MDF, scaled by material and bit, and
-     kept inside `FeedsAndSpeeds.window`, the range the warnings accept.
+     kept inside `FeedsAndSpeeds.window`, the range the warnings accept. Materials with `meltsWhenRubbing` (PVC, acrylic, HDPE)
+     get thick chips: `Material.apply(_:tool:)` slows the spindle first, then raises the feed.
 6. `CAMContext.generate(op)` is the single entry point: it validates settings, dispatches by
    `OperationKind`, rejects non-finite moves, and appends warnings (feeds, depth vs flutes or collet stick-out,
    hogging skins, test-cut, below stock). `JobTemplates.fullProcessing` (Templates.swift) picks operations from model traits;

@@ -10,13 +10,14 @@ func usage(_ reason: String? = nil) -> Never {
     usage: swarfpath-cli <model.stl | project.swarf> [options]
       A .swarf project is machined as saved (its operations, regions, stock and origin); options still apply.
       --machine <id>        post-processor (default: workbee-z1plus-rrf); --list-machines to see all
-      --material <id>       mdf, plywood, softwood, hardwood, acrylic, hdpe, foam, aluminium
+      --material <id>       mdf, plywood, softwood, hardwood, acrylic, pvc, hdpe, foam, aluminium
       --quality <q>         draft | normal | fine
       --margin <mm>         stock margin around the model in X and Y (default 5)
       --lay-flat            auto-orient largest flat face down
       --rotate <axis:deg>   rotate model, e.g. x:90 (repeatable)
       --ops <list>          comma list of operations (default: full processing template):
-                            facing, pocket, roughing, parallelFinish, waterlineFinish, vcarve, drill, cutout, slot
+                            facing, pocket, roughing, parallelFinish, waterlineFinish, vcarve, drill, cutout, slot,
+                            vOutline (V-bit bevel cut through)
       --vcarve-source <s>   recesses (default) | silhouette
       --vcarve-depth <mm>   flat-bottom depth limit for V-carving (default: unlimited)
       --out <dir>           output directory (default: current)
@@ -180,7 +181,7 @@ do {
             let tool: Tool = {
                 switch k {
                 case .parallelFinish, .waterlineFinish: return library.closest(kind: .ball, diameter: 6)!
-                case .vcarve: return library.closest(kind: .vBit, diameter: 6)!
+                case .vcarve, .vOutline: return library.closest(kind: .vBit, diameter: 6)!
                 default: return library.closest(kind: .flat, diameter: 6)!
                 }
             }()

@@ -496,7 +496,7 @@ final class ProjectModel: ObservableObject {
         let hog = chosen == nil ? lib.closest(kind: .roughing, diameter: 6) : nil
         switch kind {
         case .parallelFinish, .waterlineFinish: tool = pick(.ball)
-        case .vcarve: tool = pick(.vBit)
+        case .vcarve, .vOutline: tool = pick(.vBit)
         case .roughing: tool = hog ?? pick(.flat)
         default: tool = pick(.flat)
         }
@@ -507,6 +507,8 @@ final class ProjectModel: ObservableObject {
             : kind == .cutout && hog != nil ? JobTemplates.cutouts(flat: tool, hog: hog, material: material)
             : [CAMCore.Operation(kind: kind, tool: tool, material: material)]
         var op = ops[0]
+        // A V-bit outline bevels the outer edge; holes (pickup routes) are better with a straight bit.
+        if kind == .vOutline, let c = context, c.cutoutLoops(op).contains(where: { $0.signedArea > 0 }) { op.edges = .outline }
         if let area, let r = job.regions.first(where: { $0.id == area }) {
             op.areaID = area
             op.name = "\(kind.displayName) · \(r.name)"
@@ -515,6 +517,28 @@ final class ProjectModel: ObservableObject {
         // Dowel holes are always drilled first, while the stock is still where side A will be machined.
         updateJob("Add Operation") { j in if kind == .dowelHoles { j.operations.insert(op, at: 0) } else { j.operations += ops } }
         selection = .operation(op.id)
+        announceScaling(tool)
+    }
+
+    /// Pickguard set-up for a V-bit outline: it cuts only the outer edge, and a cutout with a straight bit, run just before
+    /// it, cuts the holes. In PVC and other plastics that melt, the smallest single-flute flat bit if the library has one.
+    func cutHolesWithStraightBit(_ id: UUID) {
+        guard let i = job.operations.firstIndex(where: { $0.id == id }) else { return }
+        let lib = ToolLibraryStore.shared.library
+        let material = CAMCore.Material.named(job.stock.materialID)
+        let flats = lib.tools.filter { $0.kind == .flat }
+        let plastic = flats.filter { $0.flutes == 1 }.min(by: { $0.diameter < $1.diameter })
+        guard let tool = (material.meltsWhenRubbing ? plastic : nil) ?? lib.closest(kind: .flat, diameter: 6)
+                ?? ToolLibrary.starter.closest(kind: .flat, diameter: 6) else { return }
+        var holes = CAMCore.Operation(kind: .cutout, tool: tool, material: material)
+        holes.edges = .holes
+        holes.name = "Holes (straight)"
+        holes.areaID = job.operations[i].areaID
+        updateJob("Cut Holes with a Straight Bit") { j in
+            j.operations[i].edges = .outline
+            if let k = j.operations.firstIndex(where: { $0.kind == .cutout && $0.edges == .holes && $0.enabled }), k < i { return }
+            j.operations.insert(holes, at: i)
+        }
         announceScaling(tool)
     }
 
@@ -943,7 +967,7 @@ final class ProjectModel: ObservableObject {
 
     private static func resetCutting(_ op: inout CAMCore.Operation, tool: Tool, material: CAMCore.Material) {
         let stepover = op.cutting.stepoverPercent
-        op.cutting = material.apply(tool.defaults)
+        op.cutting = material.apply(tool.defaults, tool: tool)
         if op.kind != .facing { op.cutting.stepoverPercent = op.kind == .parallelFinish ? stepover : tool.defaults.stepoverPercent }
     }
 
@@ -1189,7 +1213,7 @@ final class ProjectModel: ObservableObject {
         return j.operations.filter { $0.enabled && $0.kind == .cutout && $0.machiningSide == .a }.map { c in
             [(try? enc.encode(c.tool)) ?? Data(), (try? enc.encode(c.tabs)) ?? Data(), (try? enc.encode(c.cutoutFinish)) ?? Data(),
              (try? enc.encode(c.cutoutTrench)) ?? Data(),
-             Data("\(c.stockToLeaveXY)|\(c.cutHoles)|\(c.direction)".utf8)].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "|")
+             Data("\(c.stockToLeaveXY)|\(c.edges)|\(c.direction)".utf8)].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "|")
         }.joined(separator: "#")
     }
 

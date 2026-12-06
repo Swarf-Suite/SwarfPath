@@ -188,7 +188,7 @@ public final class CAMContext: @unchecked Sendable {
     /// this side, the waste there is the cutout's: the cutter's centre goes only to the edge, so it clears the face right
     /// to it (corners too) without clearing a band of waste as well. Without one, the centre goes 1 mm past the edge.
     func edgeOverrunBand(_ op: Operation) -> Double {
-        let cutout = job.operations.contains { $0.enabled && $0.kind == .cutout && $0.machiningSide == side }
+        let cutout = job.operations.contains { $0.enabled && $0.kind.cutsProfile && $0.machiningSide == side }
         let s = max(0, op.stockToLeaveXY)
         return cutout ? op.tool.radius + s + heights.res : 2 * op.tool.radius + 2 * s + 1 + heights.res
     }
@@ -196,7 +196,7 @@ public final class CAMContext: @unchecked Sendable {
     /// Lowest Z a cut past an open edge may reach: above the cutout's tabs (on this side), and never within 1 mm of the
     /// stock bottom, so cutting past the edge of a face that runs down to the bottom never frees the part.
     func edgeOverrunFloor(_ op: Operation) -> Double {
-        let tabs = job.operations.filter { $0.enabled && $0.kind == .cutout && $0.machiningSide == side && $0.tabs.enabled }
+        let tabs = job.operations.filter { $0.enabled && $0.kind.cutsProfile && $0.machiningSide == side && $0.tabs.enabled }
             .map { $0.tabs.height }.max() ?? 0
         return max(1, tabs + 1)
     }
@@ -359,7 +359,7 @@ public final class CAMContext: @unchecked Sendable {
             let mb = placed.modelBounds.min.z
             base = op.kind == .pocket || op.kind == .slot ? max(0, mb) : (mb <= 0.01 ? min(op.bottomSkin, stockTop) : mb)
         }
-        if op.kind != .cutout, op.kind != .drill, op.kind != .dowelHoles, let t = depthFloor(op) { return max(base, t) }
+        if !op.kind.cutsProfile, op.kind != .drill, op.kind != .dowelHoles, let t = depthFloor(op) { return max(base, t) }
         return base
     }
 
@@ -534,7 +534,7 @@ public final class CAMContext: @unchecked Sendable {
         guard c.rpm.isFinite, c.rpm >= 0 else { throw bad("the spindle speed is not valid.") }
         guard c.stepdown.isFinite, c.stepdown > 0 else { throw bad("the stepdown must be greater than zero.") }
         guard c.rampAngle.isFinite else { throw bad("the ramp angle is not valid.") }
-        let usesStepover = op.kind != .cutout && op.kind != .waterlineFinish && op.kind != .drill && op.kind != .dowelHoles && op.kind != .slot
+        let usesStepover = !op.kind.cutsProfile && op.kind != .waterlineFinish && op.kind != .drill && op.kind != .dowelHoles && op.kind != .slot
         if usesStepover {
             guard c.stepoverPercent.isFinite, c.stepoverPercent > 0, op.stepover >= 0.02 else {
                 throw bad("the stepover is too small (it must be at least 0.02 mm).")
@@ -586,7 +586,7 @@ public final class CAMContext: @unchecked Sendable {
         case .waterlineFinish: tp = try waterline(op, progress: progress)
         case .vcarve: tp = try vcarve(op, progress: progress)
         case .drill: tp = try drill(op, progress: progress)
-        case .cutout: tp = try cutout(op, progress: progress)
+        case .cutout, .vOutline: tp = try cutout(op, progress: progress)
         case .slot: tp = try slotMilling(op, progress: progress)
         case .dowelHoles:
             if side == .b { return try CAMContext(placed: placed.rolledAboutX(), job: job, side: .a, protection: nil).generate(op, progress: progress) }
@@ -615,7 +615,7 @@ public final class CAMContext: @unchecked Sendable {
             }
         }
         let deepest = tp.moves.map(\.to.z).min() ?? stockTop
-        if op.kind != .cutout && op.kind != .drill && op.kind != .dowelHoles && deepest < -0.01 {
+        if !op.kind.cutsProfile && op.kind != .drill && op.kind != .dowelHoles && deepest < -0.01 {
             tp.warnings.append(String(format: "Cuts %.2f mm below the stock bottom%@.", -deepest,
                                       op.kind == .vcarve ? " — set a depth limit or use a wider-angle V-bit" : ""))
         }
@@ -680,7 +680,7 @@ public final class CAMContext: @unchecked Sendable {
         let endMill = t.kind.cutsFlat || t.kind == .ball || t.kind == .bullNose
         if endMill && !t.hasWideShank { return nil }
         // A wide shank is already kept off the model above the flutes (see `toolField`), so cutting deeper is fine.
-        if t.hasWideShank && op.kind != .vcarve && op.kind != .drill && op.kind != .cutout && op.kind != .facing { return nil }
+        if t.hasWideShank && op.kind != .vcarve && op.kind != .drill && !op.kind.cutsProfile && op.kind != .facing { return nil }
         return String(format: t.hasWideShank
                       ? "Cut depth %.1f mm exceeds the tool's flute length (%.1f mm), and its shank is wider than the cutter."
                       : "Cut depth %.1f mm exceeds the tool's flute length (%.1f mm).", depth, t.fluteLength)

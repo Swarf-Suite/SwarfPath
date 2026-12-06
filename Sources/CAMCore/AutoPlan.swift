@@ -186,7 +186,7 @@ extension CAMContext {
                         rest.id = UUID()
                         rest.name = root.kind == .roughing ? "Rough (rest, Ø\(String(format: "%g", t.diameter)))" : "Pockets (rest, Ø\(String(format: "%g", t.diameter)))"
                         rest.tool = t
-                        rest.cutting = material.apply(t.defaults)
+                        rest.cutting = material.apply(t.defaults, tool: t)
                         rest.restFrom = ref
                         rest.restFromOp = root.id
                         rest.restExtraStock = nil
@@ -201,7 +201,7 @@ extension CAMContext {
                 rest.id = UUID()
                 rest.name = root.kind == .roughing ? "Rough (rest, Ø\(String(format: "%g", t.diameter)))" : "Pockets (rest, Ø\(String(format: "%g", t.diameter)))"
                 rest.tool = t
-                rest.cutting = material.apply(t.defaults)
+                rest.cutting = material.apply(t.defaults, tool: t)
                 rest.restFrom = ref
                 rest.restFromOp = root.id
                 rest.restExtraStock = nil
@@ -224,7 +224,7 @@ extension CAMContext {
                 rest.id = UUID()
                 rest.name = "Pockets (rest, Ø\(String(format: "%g", t.diameter)))"
                 rest.tool = t
-                rest.cutting = material.apply(t.defaults)
+                rest.cutting = material.apply(t.defaults, tool: t)
                 rest.restFrom = ref
                 rest.restFromOp = root.id
                 rest.restExtraStock = nil
@@ -259,7 +259,7 @@ extension CAMContext {
                 rest.id = UUID()
                 rest.name = "Finish (tight curves, Ø\(String(format: "%g", t.diameter)))"
                 rest.tool = t
-                rest.cutting = material.apply(t.defaults)
+                rest.cutting = material.apply(t.defaults, tool: t)
                 rest.restFrom = fin.tool
                 rest.restFromOp = fin.id
                 rest.restExtraStock = nil

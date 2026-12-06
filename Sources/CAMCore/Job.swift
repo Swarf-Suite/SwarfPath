@@ -1,7 +1,7 @@
 import Foundation
 
 public enum OperationKind: String, Codable, Sendable, CaseIterable, Identifiable {
-    case facing, pocket, roughing, parallelFinish, waterlineFinish, vcarve, drill, cutout, dowelHoles, slot
+    case facing, pocket, roughing, parallelFinish, waterlineFinish, vcarve, drill, cutout, dowelHoles, slot, vOutline
     public var id: String { rawValue }
 
     /// Strategies that may machine the back after a flip. The part is already cut out from side A, and the back is
@@ -9,15 +9,18 @@ public enum OperationKind: String, Codable, Sendable, CaseIterable, Identifiable
     public var allowedOnSideB: Bool {
         switch self {
         case .pocket, .roughing, .parallelFinish, .waterlineFinish, .drill, .slot: return true
-        case .facing, .vcarve, .cutout, .dowelHoles: return false
+        case .facing, .vcarve, .cutout, .dowelHoles, .vOutline: return false
         }
     }
+
+    /// Profiles that follow the part's outline down through the stock: cutouts and V-bit outlines.
+    public var cutsProfile: Bool { self == .cutout || self == .vOutline }
 
     /// Strategies that can do rest machining (cut only what a larger tool left).
     public var supportsRest: Bool {
         switch self {
         case .pocket, .roughing, .parallelFinish, .waterlineFinish: return true
-        case .facing, .vcarve, .drill, .cutout, .dowelHoles, .slot: return false
+        case .facing, .vcarve, .drill, .cutout, .dowelHoles, .slot, .vOutline: return false
         }
     }
 
@@ -33,6 +36,7 @@ public enum OperationKind: String, Codable, Sendable, CaseIterable, Identifiable
         case .cutout: return "Cutout (Profile)"
         case .dowelHoles: return "Dowel Holes (Flip)"
         case .slot: return "Slot"
+        case .vOutline: return "V-Bit Outline"
         }
     }
 
@@ -48,6 +52,7 @@ public enum OperationKind: String, Codable, Sendable, CaseIterable, Identifiable
         case .cutout: return "scissors"
         case .dowelHoles: return "pin"
         case .slot: return "rectangle.split.3x1"
+        case .vOutline: return "triangle"
         }
     }
 }
@@ -63,6 +68,57 @@ public enum BoundaryMode: String, Codable, Sendable, CaseIterable {
         case .insideSilhouette: return "Inside model only"
         }
     }
+}
+
+/// Which outlines a cutout or V-bit outline cuts.
+public enum CutEdges: String, Codable, Sendable, CaseIterable, Identifiable {
+    /// The outside of the part and its internal holes.
+    case all
+    /// Only the outside of the part.
+    case outline
+    /// Only internal holes (pickup routes, say), leaving the outside for another operation.
+    case holes
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .all: return "Outline and holes"
+        case .outline: return "Outline only"
+        case .holes: return "Holes only"
+        }
+    }
+}
+
+/// What a V-bit outline does with the edge.
+public enum VOutlineMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    /// Cuts right through with the bit's point on the outline: the bottom face is exact and the edge is bevelled up to
+    /// the top (a pickguard's edge).
+    case bevel
+    /// One pass along the top edge of a part already cut out, leaving a chamfer of a set width.
+    case chamfer
+    public var id: String { rawValue }
+    public var displayName: String { self == .bevel ? "Bevel through" : "Chamfer top edge" }
+}
+
+/// V-bit outline settings (`OperationKind.vOutline`). Roughing, finishing allowance and tabs come from the cutout settings.
+public struct VOutlineSettings: Codable, Sendable, Equatable, Hashable {
+    public var mode: VOutlineMode = .bevel
+    /// Chamfer mode: width of the chamfer on the top face (mm). Its depth follows from the bit's angle.
+    public var chamferWidth = 1.0
+    /// Bevel mode: stop `onionSkinThickness` above the stock bottom, with no tabs. The thin skin holds the part (tabs leave
+    /// marks on a visible edge); snap it free and trim.
+    public var onionSkin = false
+    public var onionSkinThickness = 0.2
+    /// Countersink round through-holes up to `countersinkMaxHole` across, with the same bit.
+    public var countersink = false
+    public var countersinkMaxHole = 5.0
+    /// Head diameter of the screw: the countersink's diameter at the top surface (mm).
+    public var headDiameter = 6.0
+    /// Included angle of the countersink: 82° for imperial screws, 90° for metric.
+    public var countersinkAngle = 82.0
+    /// How far the bit's point may go below the stock bottom when countersinking (mm).
+    public var maxIntoSpoilboard = 1.0
+    public static let countersinkAngles: [Double] = [82, 90]
+    public init() {}
 }
 
 public enum TabShape: String, Codable, Sendable, CaseIterable { case rectangular, triangular }
@@ -151,6 +207,18 @@ public struct Operation: Codable, Sendable, Identifiable, Equatable {
     // Cutout
     public var throughDepth = 0.3
     public var cutHoles = true
+    /// Which outlines a cutout or V-bit outline cuts. nil = from `cutHoles`, as older projects had it.
+    public var cutEdges: CutEdges? = nil
+    public var edges: CutEdges {
+        get { cutEdges ?? (cutHoles ? .all : .outline) }
+        set { cutEdges = newValue; cutHoles = newValue != .outline }
+    }
+    /// V-bit outline settings (optional so older projects still open).
+    public var vOutline: VOutlineSettings? = nil
+    public var vOutlineSettings: VOutlineSettings {
+        get { vOutline ?? VOutlineSettings() }
+        set { vOutline = newValue }
+    }
     public var tabs = TabSettings()
     public var cutoutFinish: CutoutFinish? = nil
     public var cutoutFinishSettings: CutoutFinish {
@@ -166,7 +234,7 @@ public struct Operation: Codable, Sendable, Identifiable, Equatable {
     /// How much wider than the cutter the trench makes the roughing slot (mm); 0 when it is off.
     public var trenchExtra: Double {
         let t = cutoutTrenchSettings
-        guard kind == .cutout, t.enabled, t.widthFactor.isFinite else { return 0 }
+        guard kind == .cutout, t.enabled, t.widthFactor.isFinite else { return 0 }  // not V-bit outlines
         let f = min(CutoutTrench.widthRange.upperBound, max(1, t.widthFactor))
         return (f - 1) * tool.diameter
     }
@@ -286,7 +354,7 @@ public struct Operation: Codable, Sendable, Identifiable, Equatable {
         self.kind = kind
         self.name = kind.displayName
         self.tool = tool
-        self.cutting = material.apply(tool.defaults)
+        self.cutting = material.apply(tool.defaults, tool: tool)
         switch kind {
         case .facing:
             cutting.stepoverPercent = 70
@@ -315,6 +383,9 @@ public struct Operation: Codable, Sendable, Identifiable, Equatable {
             cutting.stepdown = max(0.5, min(cutting.stepdown, tool.diameter * 0.5))
         case .cutout:
             boundary = .stock
+        case .vOutline:
+            boundary = .stock
+            vOutline = VOutlineSettings()
         case .dowelHoles:
             boundary = .stock
             drilling = DrillSettings()
@@ -461,7 +532,7 @@ public struct TestCut: Codable, Sendable, Equatable, Hashable {
 
     public func depth(for kind: OperationKind) -> Double? {
         switch kind {
-        case .cutout: return cutoutDepth
+        case .cutout, .vOutline: return cutoutDepth
         case .drill, .dowelHoles: return drillDepth
         case .pocket, .roughing, .parallelFinish, .waterlineFinish, .vcarve, .slot: return pocketDepth
         case .facing: return nil

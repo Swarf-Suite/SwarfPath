@@ -98,6 +98,8 @@ public struct Tool: Codable, Sendable, Identifiable, Equatable, Hashable {
     }
 
     public var radius: Double { diameter / 2 }
+    /// tan of half a V-bit's (or drill point's) included angle: how far its cone widens per mm up from the point.
+    public var vHalfTan: Double { tan(min(179, max(1, vAngle)) / 2 * .pi / 180) }
 
     public var summary: String {
         switch kind {
@@ -172,10 +174,15 @@ public struct Material: Codable, Sendable, Identifiable, Equatable, Hashable {
         Material(id: "softwood", name: "Softwood (Pine)", feedFactor: 1.1, rpmFactor: 1.0, stepdownFactor: 1.0, chipLoadRange: 0.03...0.22),
         Material(id: "hardwood", name: "Hardwood (Oak/Walnut)", feedFactor: 0.8, rpmFactor: 1.0, stepdownFactor: 0.75, chipLoadRange: 0.025...0.16),
         Material(id: "acrylic", name: "Acrylic (cast)", feedFactor: 0.7, rpmFactor: 0.8, stepdownFactor: 0.6, chipLoadRange: 0.03...0.12),
+        Material(id: "pvc", name: "PVC (rigid / pickguard)", feedFactor: 1.0, rpmFactor: 0.7, stepdownFactor: 0.7, chipLoadRange: 0.05...0.20),
         Material(id: "hdpe", name: "HDPE / Delrin", feedFactor: 1.0, rpmFactor: 0.85, stepdownFactor: 0.8, chipLoadRange: 0.04...0.20),
         Material(id: "foam", name: "Tooling Foam / Wax", feedFactor: 1.5, rpmFactor: 0.8, stepdownFactor: 2.0, chipLoadRange: 0.03...0.40),
         Material(id: "aluminium", name: "Aluminium 6061", feedFactor: 0.35, rpmFactor: 0.9, stepdownFactor: 0.2, chipLoadRange: 0.01...0.06),
     ]
+
+    /// Plastics that melt when the bit rubs instead of cutting (PVC, acrylic, HDPE): feeds aim for the thick end of the
+    /// chip-load range, and thin chips get a melting warning.
+    public var meltsWhenRubbing: Bool { ["pvc", "acrylic", "hdpe"].contains(id) }
 
     public static func named(_ id: String) -> Material { library.first { $0.id == id } ?? library[0] }
 
@@ -189,6 +196,31 @@ public struct Material: Codable, Sendable, Identifiable, Equatable, Hashable {
         if stepdownFactor != 1 { parts.append("stepdown " + f(stepdownFactor)) }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
+
+    /// `apply`, then for plastics that melt: slows the spindle (never below `meltMinRPM`) until the chip is near the thick
+    /// end of the bit's range, and only past that raises the feed. Thin chips rub, and rubbing melts the edge.
+    public func apply(_ d: CuttingData, tool: Tool) -> CuttingData {
+        var o = apply(d)
+        guard meltsWhenRubbing, o.rpm > 0, o.feed > 0 else { return o }
+        // The calculator's range (which allows for a V-bit's narrow point), but clear of the low-chip warning.
+        let r = FeedsCalculator.recommendedRange(tool: tool, material: self)
+        let win = FeedsAndSpeeds.window(tool: tool, material: self)
+        let want = min(win.upperBound, max(win.lowerBound * 1.15, r.lowerBound + (r.upperBound - r.lowerBound) * FeedsCalculator.meltTarget))
+        let z = Double(max(1, tool.flutes))
+        guard o.feed / o.rpm / z < want else { return o }
+        let rpm = max(Self.meltMinRPM, (o.feed / (z * want) / 100).rounded(.down) * 100)
+        o.rpm = min(o.rpm, rpm)
+        if o.feed / o.rpm / z < want {
+            let feed = min(Self.meltMaxFeed, (o.rpm * z * want / 10).rounded() * 10)
+            o.plunge = (o.plunge * feed / o.feed).rounded()
+            o.feed = feed
+        }
+        return o
+    }
+
+    /// Slowest spindle and fastest feed the melt adjustment uses: a typical trim router's range and a hobby machine's feed.
+    public static let meltMinRPM = 8000.0
+    public static let meltMaxFeed = 3000.0
 
     public func apply(_ d: CuttingData) -> CuttingData {
         var o = d
@@ -214,7 +246,11 @@ public enum FeedsAndSpeeds {
         let win = window(tool: tool, material: material)
         let lo = win.lowerBound, hi = win.upperBound
         var w: [String] = []
-        if cl < lo { w.append(String(format: "Chip load %.3f mm is low (rubbing / heat). Increase feed or reduce RPM.", cl)) }
+        if cl < lo {
+            w.append(material.meltsWhenRubbing
+                     ? String(format: "Chip load %.3f mm is low: risk of melting. %@ rubs instead of cutting with chips this thin. Reduce RPM or increase feed.", cl, material.name)
+                     : String(format: "Chip load %.3f mm is low (rubbing / heat). Increase feed or reduce RPM.", cl))
+        }
         if cl > hi { w.append(String(format: "Chip load %.3f mm is high (tool stress). Reduce feed or increase RPM.", cl)) }
         if data.stepdown > tool.diameter * 1.5 { w.append("Stepdown exceeds 1.5× tool diameter.") }
         if data.stepdown > tool.fluteLength { w.append("Stepdown exceeds flute length.") }
@@ -265,7 +301,10 @@ public struct ToolLibrary: Codable, Sendable, Equatable {
                  stickout: 25, defaults: wood(18000, 1000, 300, 1.0, 20)),
             Tool(number: 10, name: "45° V-Bit 6 mm", kind: .vBit, diameter: 6, vAngle: 45, flutes: 2, fluteLength: 7.24,
                  stickout: 25, defaults: wood(18000, 1000, 300, 1.0, 20)),
-        ] + smallFlats)
+        ] + smallFlats + [
+            Tool(number: 17, name: "90° V-Bit 6 mm", kind: .vBit, diameter: 6, vAngle: 90, flutes: 2, fluteLength: 3,
+                 stickout: 25, defaults: wood(18000, 1000, 300, 1.0, 20)),
+        ])
     }()
 
     /// Small flat end mills for rest machining, on 1/8" and 4 mm shanks. Their flutes are short and the shank is wider

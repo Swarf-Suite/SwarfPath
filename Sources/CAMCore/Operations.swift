@@ -720,8 +720,34 @@ extension CAMContext {
     // MARK: Cutout with tabs
 
     /// Cutout outlines offset by the tool radius + XY stock to leave + `extra` (roughing allowance).
+    /// How far a profile's finished pass keeps the tool's centre off the part outline (mm), before stock to leave.
+    /// A cutout: the cutter's radius. A V-bit outline puts the point on the outline instead: when bevelling through,
+    /// at the stock bottom (the path moves out by what the point goes below it, so the bottom edge stays exact); when
+    /// chamfering, at the chamfer's depth. A flat tip's edge counts as the point.
+    public func profileOffset(_ op: Operation) -> Double {
+        guard op.kind == .vOutline else { return op.tool.radius }
+        let tipR = max(0, op.tool.tipDiameter / 2)
+        let v = op.vOutlineSettings
+        guard v.mode == .bevel else { return max(Self.minProfileOffset, tipR) }
+        return max(Self.minProfileOffset, tipR + (0 - cutoutBottom(op)) * op.tool.vHalfTan)
+    }
+
+    /// Smallest offset a profile's loop can sit at: the distance field's zero level is the outline itself, where its
+    /// contours degenerate.
+    static let minProfileOffset = 0.02
+
+    /// Round through-holes a V-bit outline countersinks: none unless it is turned on, else those no wider than
+    /// `countersinkMaxHole`.
+    public func countersinkHoles(_ op: Operation) -> [Hole] {
+        guard op.kind == .vOutline, op.vOutlineSettings.countersink else { return [] }
+        let maxD = op.vOutlineSettings.countersinkMaxHole
+        return detectHoles().filter { $0.floorZ == nil && $0.diameter <= maxD + 1e-6 }
+    }
+
     public func cutoutLoops(_ op: Operation, extra: Double = 0) -> [Loop] {
-        let r = Float(op.tool.radius + op.stockToLeaveXY + extra)
+        let r = Float(profileOffset(op) + op.stockToLeaveXY + extra)
+        let edges = op.edges
+        let sunk = countersinkHoles(op)
         let g = silhouetteDistance
         let loops = Contours.isolines(g, levels: [r])[0]
         let fp = footprint
@@ -737,7 +763,12 @@ extension CAMContext {
             if bb.min.x < g.origin.x + edge || bb.min.y < g.origin.y + edge || bb.max.x > maxX - edge || bb.max.y > maxY - edge { return nil }
             if l.perimeter < op.tool.diameter { return nil }
             let isHole = l.signedArea > 0  // free space on the left => CCW loops sit inside holes
-            if isHole && !op.cutHoles { return nil }
+            if isHole && edges == .outline { return nil }
+            if !isHole && edges == .holes { return nil }
+            // Holes that are countersunk get the countersink, not a bevel.
+            if isHole && sunk.contains(where: { $0.center.x >= bb.min.x && $0.center.x <= bb.max.x && $0.center.y >= bb.min.y && $0.center.y <= bb.max.y && max(bb.max.x - bb.min.x, bb.max.y - bb.min.y) <= $0.diameter + 0.5 }) {
+                return nil
+            }
             // The grid contour wobbles by up to half a cell; put it on the exact offset of the model outline.
             let exact = fp.refine(l, level: Double(r), maxShift: 2 * g.res)
             return Polyline.simplify(loop: exact, tolerance: 0.01)
@@ -787,8 +818,18 @@ extension CAMContext {
         let finishLoops = cutoutLoops(op).sorted(by: holesFirst)
         guard !finishLoops.isEmpty else { throw CAMError.nothingToCut("No outline found for the cutout.") }
         let fin = op.cutoutFinishSettings
-        let allowance = max(0, fin.allowance)
-        let finishing = fin.enabled && allowance > 1e-6
+        let vOut = op.kind == .vOutline ? op.vOutlineSettings : nil
+        // A V-bit's kerf is narrow at the bottom: roughing further out than its width there would leave a loose sliver
+        // between the roughing and finishing kerfs, so the allowance is capped to what they overlap by.
+        var allowance = max(0, fin.allowance)
+        if vOut?.mode == .bevel {
+            let kerf = 2 * (max(0, op.tool.tipDiameter / 2) + max(0, -cutoutBottom(op)) * op.tool.vHalfTan)
+            allowance = min(allowance, 0.9 * kerf)
+        }
+        let chamfer = vOut?.mode == .chamfer
+        // A chamfer is one light pass along the edge: no roughing, no tabs. An onion skin holds the part instead of tabs.
+        let finishing = fin.enabled && allowance > 1e-6 && !chamfer
+        let useTabs = !chamfer && !(vOut?.onionSkin ?? false)
         var restCutoutWarning: String? = nil
         let zTop = stockTop
         let zBot = cutoutBottom(op)
@@ -809,7 +850,7 @@ extension CAMContext {
             }
         }
         let finishZ = op.tool.passLevels(top: zTop, bottom: zBot, stepdown: op.finishStepdown)
-        let anchors = tabAnchors(op, finishLoops: finishLoops)
+        let anchors = useTabs ? tabAnchors(op, finishLoops: finishLoops) : []
 
         // With a trench, each roughing loop gets passes further out from the part (outermost first), matched to it by
         // distance: the offset loops of a hole that's too small for the trench vanish, and that hole is cut as a plain slot.
@@ -911,6 +952,10 @@ extension CAMContext {
             }
         }
 
+        // Countersinks first, while the outline still holds the part.
+        var notes: [String] = [], extraWarnings: [String] = []
+        if vOut?.countersink == true { (notes, extraWarnings) = try countersinks(op, &b) }
+
         for (li, job) in jobs.enumerated() {
             try Task.checkCancellation()
             let loops = job.passes.map { p -> (Loop, Double) in (op.direction == .conventional ? p.loop.reversed() : p.loop, p.snap) }
@@ -986,7 +1031,22 @@ extension CAMContext {
         }
         var tp = makeToolpath(op, b)
         tp.moves = simplifyLinear(tp.moves)
+        tp.notes += notes
+        tp.warnings += extraWarnings
         if let w = restCutoutWarning { tp.warnings.append(w) }
+        if vOut != nil { tp.engraveMask = bevelMask(tp) }
+        if op.kind == .cutout && op.tool.kind == .vBit {
+            tp.warnings.append("A cutout keeps a V-bit's centre a full radius off the part, so its point runs outside the outline and the part comes out oversize. Use a V-Bit Outline operation to put the point on the outline.")
+        }
+        if op.kind == .cutout && Material.named(job.stock.materialID).meltsWhenRubbing && finishing && allowance < Self.meltSafeAllowance - 1e-9 {
+            tp.warnings.append(String(format: "Risk of melting: a %.2f mm finishing skin is too thin to make a proper chip in plastic, so the bit rubs and heats the edge. Leave at least %.1f mm for the finishing pass.", allowance, Self.meltSafeAllowance))
+        }
+        if let v = vOut, v.mode == .bevel {
+            let depth = stockTop  // the bevel meets the outline at the stock bottom
+            tp.notes.append(String(format: "Bevel %.1f° from vertical, %.2f mm wide at the top.", op.tool.vAngle / 2, depth * op.tool.vHalfTan))
+        } else if let v = vOut {
+            tp.notes.append(String(format: "Chamfer %.2f mm wide and %.2f mm deep.", v.chamferWidth, stockTop - zBot))
+        }
         if warned { tp.warnings.append("Cutout passes through a keep-out region; keep-outs are not applied to cutouts.") }
         if noRoom > 0 {
             tp.warnings.append(noRoom == 1 ? "One outline has no room for the trench (a small hole, or too near the stock edge); it is cut as a plain slot."
@@ -1016,6 +1076,15 @@ extension CAMContext {
     public func cutoutBottom(_ op: Operation) -> Double {
         var z = max(-op.throughDepth, depthFloor(op) ?? -.infinity)
         if op.stockToLeaveZ.isFinite && op.stockToLeaveZ > 0 { z = max(z, op.stockToLeaveZ) }
+        if op.kind == .vOutline {
+            let v = op.vOutlineSettings
+            switch v.mode {
+            case .chamfer:
+                return max(z, stockTop - max(0.01, v.chamferWidth) / op.tool.vHalfTan)
+            case .bevel:
+                if v.onionSkin { z = max(z, max(0.05, v.onionSkinThickness)) }
+            }
+        }
         return z
     }
 
@@ -1034,5 +1103,36 @@ extension CAMContext {
             i = j
         }
         return out
+    }
+}
+
+extension CAMContext {
+    /// Cells a V-Bit Outline's cone sweeps, for `StockSimulator.analyze(engraved:)`: the bevel and countersinks cut into the
+    /// model's vertical walls on purpose, so the simulation shouldn't call them gouges. (The tests check the cone itself.)
+    func bevelMask(_ tp: Toolpath) -> Grid2D {
+        var m = Grid2D(like: heights, data: [Float](repeating: 0, count: heights.data.count))
+        let res = m.res, top = stockTop
+        func stamp(_ c: V2, _ r: Double) {
+            let lo = m.cellCoord(c - V2(r, r)), hi = m.cellCoord(c + V2(r, r))
+            let x0 = max(0, Int(lo.x.rounded(.down))), x1 = min(m.width - 1, Int(hi.x.rounded(.up)))
+            let y0 = max(0, Int(lo.y.rounded(.down))), y1 = min(m.height - 1, Int(hi.y.rounded(.up)))
+            guard x0 <= x1, y0 <= y1 else { return }
+            for y in y0...y1 { for x in x0...x1 where { let d = m.world(x, y) - c; return d.x * d.x + d.y * d.y <= r * r }() { m[x, y] = 1 } }
+        }
+        var prev: V3?
+        for mv in tp.moves {
+            defer { prev = mv.to }
+            guard mv.kind != .rapid, let a = prev else { continue }
+            let b = mv.to
+            let len = hypot(b.x - a.x, b.y - a.y)
+            let n = max(1, Int((len / (res * 0.5)).rounded(.up)))
+            for i in 0...n {
+                let t = Double(i) / Double(n)
+                let z = a.z + (b.z - a.z) * t
+                guard z < top else { continue }
+                stamp(V2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), tp.tool.cuttingRadius(depth: top - z) + res)
+            }
+        }
+        return m
     }
 }

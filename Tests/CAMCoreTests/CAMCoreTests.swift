@@ -495,9 +495,9 @@ import simd
 }
 
 @Suite struct StarterLibraryTests {
-    @Test func vBitsAre60And45Degree6mm() {
+    @Test func vBitsAre45_60And90Degree6mm() {
         let v = ToolLibrary.starter.tools.filter { $0.kind == .vBit }
-        #expect(v.map(\.vAngle).sorted() == [45, 60])
+        #expect(v.map(\.vAngle).sorted() == [45, 60, 90])
         #expect(v.allSatisfy { $0.diameter == 6 })
         // Flute length covers the full cone height: r / tan(half angle).
         for t in v { #expect(abs(t.fluteLength - 3 / tan(t.vAngle / 2 * .pi / 180)) < 0.05) }
