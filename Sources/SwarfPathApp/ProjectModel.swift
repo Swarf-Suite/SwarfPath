@@ -12,7 +12,7 @@ enum SidebarItem: Hashable {
 }
 
 enum InteractionMode: String, CaseIterable, Identifiable {
-    case orbit, faceUp, faceDown, drawKeepOut, drawArea, placeTab, placeDowel
+    case orbit, faceUp, faceDown, drawKeepOut, drawArea, placeTab, pickEdges, markSquare, placeDowel
     /// Drawing a box in the top view.
     var drawsBox: Bool { self == .drawKeepOut || self == .drawArea }
     var id: String { rawValue }
@@ -24,6 +24,8 @@ enum InteractionMode: String, CaseIterable, Identifiable {
         case .drawKeepOut: return "Draw Keep-out"
         case .drawArea: return "Draw Machining Area"
         case .placeTab: return "Place Tabs"
+        case .pickEdges: return "Pick Edges to Cut"
+        case .markSquare: return "Mark Square Sections (no bevel)"
         case .placeDowel: return "Place Dowel Holes"
         }
     }
@@ -35,6 +37,8 @@ enum InteractionMode: String, CaseIterable, Identifiable {
         case .drawKeepOut: return "rectangle.dashed.badge.record"
         case .drawArea: return "rectangle.dashed"
         case .placeTab: return "pin"
+        case .pickEdges: return "hand.point.up.left"
+        case .markSquare: return "square"
         case .placeDowel: return "circle.circle"
         }
     }
@@ -52,7 +56,9 @@ final class ProjectModel: ObservableObject {
     weak var undoManager: UndoManager?
 
     @Published var selection: SidebarItem? = .model
-    @Published var mode: InteractionMode = .orbit
+    @Published var mode: InteractionMode = .orbit { didSet { if mode != .markSquare { squareStart = nil } } }
+    /// Marking a square section: where the first click was, waiting for the second.
+    @Published var squareStart: V2? = nil
     @Published private(set) var placed: PlacedModel?
     @Published private(set) var meshVersion = 0
     /// Toolpaths as exported: side-B moves are in the machine's coordinates after the flip.
@@ -155,6 +161,17 @@ final class ProjectModel: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+        // Developer hooks for an opened project (not an import): -SwarfView and -SwarfSelectOp, for screenshots.
+        if document.mesh != nil {
+            let d = UserDefaults.standard
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                if let v = d.string(forKey: "SwarfView"), let preset = ViewPreset(rawValue: v) { self.viewRequest = preset }
+                let n = d.integer(forKey: "SwarfSelectOp")
+                let ops = self.document.job.operations
+                if n >= 1, n <= ops.count { self.selection = .operation(ops[n - 1].id) }
+            }
+        }
         // Operations keep a copy of their tool. When the same tool is edited in the library, update the copy's
         // geometry (flute length, diameter, flute style…) but keep the operation's own feeds and speeds.
         ToolLibraryStore.shared.$library
@@ -523,13 +540,8 @@ final class ProjectModel: ObservableObject {
     /// Pickguard set-up for a V-bit outline: it cuts only the outer edge, and a cutout with a straight bit, run just before
     /// it, cuts the holes. In PVC and other plastics that melt, the smallest single-flute flat bit if the library has one.
     func cutHolesWithStraightBit(_ id: UUID) {
-        guard let i = job.operations.firstIndex(where: { $0.id == id }) else { return }
-        let lib = ToolLibraryStore.shared.library
+        guard let i = job.operations.firstIndex(where: { $0.id == id }), let tool = straightBit() else { return }
         let material = CAMCore.Material.named(job.stock.materialID)
-        let flats = lib.tools.filter { $0.kind == .flat }
-        let plastic = flats.filter { $0.flutes == 1 }.min(by: { $0.diameter < $1.diameter })
-        guard let tool = (material.meltsWhenRubbing ? plastic : nil) ?? lib.closest(kind: .flat, diameter: 6)
-                ?? ToolLibrary.starter.closest(kind: .flat, diameter: 6) else { return }
         var holes = CAMCore.Operation(kind: .cutout, tool: tool, material: material)
         holes.edges = .holes
         holes.name = "Holes (straight)"
@@ -539,6 +551,33 @@ final class ProjectModel: ObservableObject {
             if let k = j.operations.firstIndex(where: { $0.kind == .cutout && $0.edges == .holes && $0.enabled }), k < i { return }
             j.operations.insert(holes, at: i)
         }
+        announceScaling(tool)
+    }
+
+    /// The flat bit for a straight edge: in PVC and other plastics that melt, the smallest single-flute one if the
+    /// library has one, otherwise the flat bit nearest 6 mm.
+    func straightBit() -> CAMCore.Tool? {
+        let lib = ToolLibraryStore.shared.library
+        let plastic = lib.tools.filter { $0.kind == .flat && $0.flutes == 1 }.min(by: { $0.diameter < $1.diameter })
+        return (CAMCore.Material.named(job.stock.materialID).meltsWhenRubbing ? plastic : nil)
+            ?? lib.closest(kind: .flat, diameter: 6) ?? ToolLibrary.starter.closest(kind: .flat, diameter: 6)
+    }
+
+    /// Bevel through with square sections: a straight-bit cutout, run just before the V-bit, cuts the same edges through
+    /// (square where marked), holding the part with the V-bit operation's tabs or onion skin. The V-bit then bevels its wall.
+    func addStraightCutout(before id: UUID) {
+        guard let i = job.operations.firstIndex(where: { $0.id == id }), let tool = straightBit() else { return }
+        let v = job.operations[i]
+        var cut = CAMCore.Operation(kind: .cutout, tool: tool, material: CAMCore.Material.named(job.stock.materialID))
+        cut.name = "Outline (straight)"
+        cut.edges = v.edges
+        cut.edgePicks = v.edgePicks
+        cut.areaID = v.areaID
+        cut.side = v.side
+        cut.tabs = v.tabs
+        cut.onionSkin = v.onionSkin
+        cut.direction = v.direction
+        updateJob("Add Straight-Bit Cutout") { j in j.operations.insert(cut, at: i) }
         announceScaling(tool)
     }
 
@@ -1068,10 +1107,101 @@ final class ProjectModel: ObservableObject {
     func addTab(at p: V2) {
         guard case .operation(let id) = selection else { return }
         updateJob("Place Tab") { j in
-            guard let i = j.operations.firstIndex(where: { $0.id == id }), j.operations[i].kind == .cutout else { return }
+            guard let i = j.operations.firstIndex(where: { $0.id == id }), j.operations[i].kind.cutsProfile else { return }
             j.operations[i].tabs.manualPositions.append(p)
             j.operations[i].tabs.enabled = true
         }
+    }
+
+    /// A click on the part's edge in "Pick Edges to Cut": adds the loop nearest the click to the selected cutout's
+    /// picks, or removes it if it is already picked.
+    func toggleEdgePick(at p: V2) {
+        guard case .operation(let id) = selection, let op = job.operations.first(where: { $0.id == id }), op.kind.cutsProfile,
+              let c = context else { return }
+        var all = op
+        all.edgePicks = nil
+        all.edges = .all
+        let loops = c.cutoutLoops(all)
+        guard let k = CAMContext.nearestLoop(loops, to: p) else {
+            showNotice("Click on or next to an edge of the part to pick it.")
+            return
+        }
+        var picks = op.edgePicks ?? []
+        let before = picks.count
+        picks.removeAll { CAMContext.nearestLoop(loops, to: $0) == k }
+        if picks.count == before { picks.append(p) }
+        updateJob("Pick Edge") { j in
+            guard let i = j.operations.firstIndex(where: { $0.id == id }) else { return }
+            j.operations[i].edgePicks = picks.isEmpty ? nil : picks
+        }
+    }
+
+    /// A click in "Mark Square Sections" on the selected chamfer: the first click starts a section and the second ends
+    /// it (the shorter way round the edge). A click inside an existing section removes it.
+    func clickSquare(at p: V2) {
+        guard case .operation(let id) = selection, let op = job.operations.first(where: { $0.id == id }),
+              op.kind == .vOutline, let c = context else { return }
+        let loops = c.cutoutLoops(op)
+        guard let k = CAMContext.nearestLoop(loops, to: p) else {
+            showNotice("Click on or next to an edge of the part.")
+            return
+        }
+        let path = loops[k]
+        func param(_ q: V2) -> (Double, Double) {
+            // Arc length along the loop, and the loop's length.
+            var best = (0.0, Double.infinity), run = 0.0
+            let pts = path.points
+            for i in pts.indices {
+                let a = pts[i], b = pts[(i + 1) % pts.count]
+                let d = b - a, len = simd_length(d)
+                let t = len > 1e-12 ? min(1, max(0, simd_dot(q - a, d) / (len * len))) : 0
+                let dist = simd_distance(a + d * t, q)
+                if dist < best.1 { best = (run + t * len, dist) }
+                run += len
+            }
+            return (best.0, run)
+        }
+        if let start = squareStart {
+            squareStart = nil
+            guard simd_distance(start, p) > 0.5 else { return }
+            updateJob("Mark Square Section") { j in
+                guard let i = j.operations.firstIndex(where: { $0.id == id }) else { return }
+                j.operations[i].vOutline = j.operations[i].vOutlineSettings
+                j.operations[i].vOutline!.squareSections.append(EdgeSpan(a: start, b: p))
+            }
+            return
+        }
+        // Inside an existing section on this loop: remove it.
+        let (u, P) = param(p)
+        var spans = op.vOutlineSettings.squareSections
+        if let hit = spans.firstIndex(where: { sp in
+            guard CAMContext.nearestLoop(loops, to: sp.a) == k else { return false }
+            let a = param(sp.a).0, b = param(sp.b).0
+            var d = (b - a).truncatingRemainder(dividingBy: P); if d < 0 { d += P }
+            let (s0, len) = d <= P / 2 ? (a, d) : (b, P - d)
+            var x = (u - s0).truncatingRemainder(dividingBy: P); if x < 0 { x += P }
+            return x <= len
+        }) {
+            spans.remove(at: hit)
+            updateJob("Remove Square Section") { j in
+                guard let i = j.operations.firstIndex(where: { $0.id == id }) else { return }
+                j.operations[i].vOutline = j.operations[i].vOutlineSettings
+                j.operations[i].vOutline!.squareSections = spans
+            }
+            return
+        }
+        squareStart = p
+    }
+
+    /// Pickguard Setup: drill the round holes, cut every edge out with a flat bit, then chamfer them with a V-bit.
+    func addPickguardSetup(countersink: Bool) {
+        guard let c = context else { return }
+        let ops = JobTemplates.pickguard(c, library: ToolLibraryStore.shared.library,
+                                         material: CAMCore.Material.named(job.stock.materialID), countersink: countersink)
+        guard !ops.isEmpty else { return }
+        updateJob("Pickguard Setup") { $0.operations += ops }
+        selection = .operation(ops.last!.id)
+        for t in Set(ops.map(\.tool.id)) { if let tool = ops.first(where: { $0.tool.id == t })?.tool { announceScaling(tool) } }
     }
 
     // MARK: Dowel holes
@@ -1125,6 +1255,19 @@ final class ProjectModel: ObservableObject {
         guard let op = dowelOperation else { return }
         updateJob("Automatic Dowel Holes") { j in
             if let k = j.operations.firstIndex(where: { $0.id == op.id }) { j.operations[k].dowelSettings.picks = [] }
+        }
+    }
+
+    /// One profile operation's edges for the viewport: what it does to each, whether it's a V-bit, and whether it's
+    /// the selected operation (drawn wider).
+    struct EdgeLayer { var marks: [CAMContext.EdgeMark]; var vBit: Bool; var selected: Bool }
+
+    /// With a Cutout or V-Bit Outline selected: every enabled profile operation on side A, so the whole plan for the
+    /// part's edges shows at once (side B isn't shown).
+    func edgeLayers() -> [EdgeLayer] {
+        guard let sel = selectedOperation, sel.kind.cutsProfile, sel.machiningSide == .a, let c = context else { return [] }
+        return job.operations.filter { $0.kind.cutsProfile && $0.machiningSide == .a && ($0.enabled || $0.id == sel.id) }.map {
+            EdgeLayer(marks: c.edgeMarks($0), vBit: $0.kind == .vOutline, selected: $0.id == sel.id)
         }
     }
 
@@ -1213,6 +1356,7 @@ final class ProjectModel: ObservableObject {
         return j.operations.filter { $0.enabled && $0.kind == .cutout && $0.machiningSide == .a }.map { c in
             [(try? enc.encode(c.tool)) ?? Data(), (try? enc.encode(c.tabs)) ?? Data(), (try? enc.encode(c.cutoutFinish)) ?? Data(),
              (try? enc.encode(c.cutoutTrench)) ?? Data(),
+             (try? enc.encode(c.edgePicks)) ?? Data(), (try? enc.encode(c.onion)) ?? Data(),
              Data("\(c.stockToLeaveXY)|\(c.edges)|\(c.direction)".utf8)].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "|")
         }.joined(separator: "#")
     }

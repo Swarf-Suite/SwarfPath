@@ -146,6 +146,73 @@ import Testing
             $0.to.x > bb.min.x + 2 && $0.to.x < bb.max.x - 2 && $0.to.y > bb.min.y + 2 && $0.to.y < bb.max.y - 2 })
     }
 
+    /// A cutout limited to an area cuts only the loops inside it (the hole drawn around), not the part's outline.
+    @Test func cutoutInAnAreaCutsOnlyTheLoopsInside() throws {
+        let flat = ToolLibrary.starter.tools.first { $0.kind == .flat && $0.diameter == 3 }!
+        let probe = Self.context([])
+        let c = probe.placed.modelBounds.min.xy + V2(30, 10)  // the 14 mm hole
+        var area = Region(name: "Pickup", kind: .machineOnly, min: c - V2(8.5, 8.5), max: c + V2(8.5, 8.5))
+        area.area = true
+        var op = CAMCore.Operation(kind: .cutout, tool: flat, material: .named("pvc"))
+        op.areaID = area.id
+        var job = probe.job; job.regions = [area]; job.operations = [op]
+        let ctx = CAMContext(raw: Self.plate(), job: job)
+        let loops = ctx.cutoutLoops(op)
+        #expect(loops.count == 1 && loops[0].signedArea > 0)
+        let tp = try ctx.generate(op)
+        #expect(tp.moves.filter { $0.kind != .rapid && $0.to.z < ctx.stockTop - 0.01 }.allSatisfy { area.contains(V2($0.to.x, $0.to.y)) })
+        var sim = StockSimulator(stockSize: ctx.placed.stockSize, resolution: 0.1)
+        sim.run([tp])
+        #expect(sim.analyze(model: ctx.placed, tolerance: 0.1).gougeCells == 0)
+        // An area that only crosses part of the outline has no whole loop to cut, and says so.
+        var edgeArea = area; edgeArea.min = c + V2(5, -15); edgeArea.max = c + V2(15, 15)
+        job.regions = [edgeArea]
+        #expect(throws: CAMError.self) { try CAMContext(raw: Self.plate(), job: job).generate(op) }
+    }
+
+    /// Onion skin works on a plain cutout too: it stops the skin's thickness above the bottom all round, with no tabs,
+    /// and an older V-Bit Outline's own onion-skin setting still reads.
+    @Test func onionSkinOnACutout() throws {
+        let flat = ToolLibrary.starter.tools.first { $0.kind == .flat && $0.diameter == 3 }!
+        var op = CAMCore.Operation(kind: .cutout, tool: flat, material: .named("pvc"))
+        op.onionSkin = OnionSkin(enabled: true, thickness: 0.3)
+        op.tabs.enabled = true
+        let ctx = Self.context([op])
+        let tp = try ctx.generate(op)
+        let low = tp.moves.filter { $0.kind != .rapid }.map(\.to.z).min() ?? 0
+        #expect(abs(low - 0.3) < 1e-6)
+        var sim = StockSimulator(stockSize: ctx.placed.stockSize, resolution: 0.1)
+        sim.run([tp])
+        #expect(sim.analyze(model: ctx.placed, tolerance: 0.1).gougeCells == 0)
+        // Old V-Bit Outline settings: onion skin lived in `vOutline`.
+        var v = CAMCore.Operation(kind: .vOutline, tool: Self.vBit(90), material: .named("pvc"))
+        v.vOutline = VOutlineSettings(); v.vOutline!.onionSkin = true; v.vOutline!.onionSkinThickness = 0.25
+        #expect(v.onionSkin == OnionSkin(enabled: true, thickness: 0.25))
+    }
+
+    /// Clicking edges picks the loops to cut: a click near the big hole cuts just that hole, and a second pick near the
+    /// outline adds it.
+    @Test func pickedEdgesChooseTheLoops() throws {
+        let flat = ToolLibrary.starter.tools.first { $0.kind == .flat && $0.diameter == 3 }!
+        var op = CAMCore.Operation(kind: .cutout, tool: flat, material: .named("pvc"))
+        let ctx = Self.context([op])
+        let o = ctx.placed.modelBounds.min.xy
+        op.edgePicks = [o + V2(30 + 7.2, 10)]  // on the 14 mm hole's edge
+        let one = ctx.cutoutLoops(op)
+        #expect(one.count == 1 && one[0].signedArea > 0 && one[0].bounds.max.x < o.x + 38)
+        op.edgePicks!.append(o + V2(20, -0.5))  // the front edge
+        #expect(ctx.cutoutLoops(op).count == 2)
+        op.edgePicks = [o + V2(20, 40)]  // nowhere near an edge
+        #expect(ctx.cutoutLoops(op).isEmpty)
+        op.edgePicks = [o + V2(30 + 7.2, 10)]
+        var job = ctx.job; job.operations = [op]
+        let c2 = CAMContext(raw: Self.plate(), job: job)
+        let tp = try c2.generate(op)
+        var sim = StockSimulator(stockSize: c2.placed.stockSize, resolution: 0.1)
+        sim.run([tp])
+        #expect(sim.analyze(model: c2.placed, tolerance: 0.1).gougeCells == 0)
+    }
+
     /// Countersinks: a matching bit plunges once; a narrower one traces the cone. Either way the head is the right
     /// size at the top surface, the point may go into the spoilboard (no deeper than allowed), and nothing below-stock
     /// is reported for it.

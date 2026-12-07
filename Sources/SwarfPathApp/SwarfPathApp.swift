@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         NSWindow.allowsAutomaticWindowTabbing = true
+        FieldCommit.install()
         Disclaimer.presentAtLaunch()
         _ = Updates.controller
         // Developer hook: -SwarfOpen <path> opens a file at launch (used for automated screenshots).

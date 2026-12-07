@@ -329,3 +329,37 @@ extension CAMContext {
         return GenerationOutput(toolpaths: tps, errors: errs)
     }
 }
+
+extension JobTemplates {
+    /// Pickguard (thin sheet with a decorative edge): drill the round holes a bit fits, cut the outline and holes out
+    /// with a flat bit (a single-flute one in plastics that melt, if the library has one), then chamfer every edge with
+    /// a V-bit (a 90° one preferred), optionally countersinking the small screw holes in the same pass. The chamfer goes
+    /// 80% of the way down the sheet; it rises over the cutout's tabs.
+    public static func pickguard(_ ctx: CAMContext, library: ToolLibrary, material: Material, countersink: Bool) -> [Operation] {
+        let lib = library.tools.isEmpty ? ToolLibrary.starter : library
+        var ops = drilling(ctx, library: lib, material: material)
+        let flats = lib.tools.filter { $0.kind == .flat }
+        let single = flats.filter { $0.flutes == 1 }.min(by: { $0.diameter < $1.diameter })
+        if let flat = (material.meltsWhenRubbing ? single : nil) ?? lib.closest(kind: .flat, diameter: 6)
+            ?? ToolLibrary.starter.closest(kind: .flat, diameter: 6) {
+            var c = Operation(kind: .cutout, tool: flat, material: material)
+            c.edges = .all
+            ops.append(c)
+        }
+        let vbits = lib.tools.filter { $0.kind == .vBit }
+        if let v = vbits.min(by: { abs($0.vAngle - 90) < abs($1.vAngle - 90) })
+            ?? ToolLibrary.starter.tools.first(where: { $0.kind == .vBit && $0.vAngle == 90 }) {
+            var o = Operation(kind: .vOutline, tool: v, material: material)
+            o.edges = .all
+            var s = o.vOutlineSettings
+            s.mode = .chamfer
+            s.chamferWidth = max(0.1, 0.8 * ctx.stockTop * v.vHalfTan)
+            s.countersink = countersink
+            if v.vAngle > 82 + 1e-6 { s.countersinkAngle = 90 }
+            o.vOutline = s
+            o.name = "V-Bit Chamfer"
+            ops.append(o)
+        }
+        return ops
+    }
+}

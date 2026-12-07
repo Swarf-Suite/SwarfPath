@@ -12,13 +12,16 @@ import simd
 /// - across;
 /// - down at rapid to `approachClearance` above the material under the cutter where the next cut starts, never below
 ///   where the original link ended its rapids unless the next move is a straight plunge, and never past that plunge.
-/// A link whose path crosses a keep-out stays as it was. Only links between two cuts change: the operation still
+/// A link whose path crosses a keep-out, or passes over the stock's uncut top surface, stays as it was (at safe Z).
+/// Only links between two cuts change: the operation still
 /// starts from and ends at safe Z.
 extension CAMContext {
     /// Height kept above the highest material along a link.
     static let linkClearance = 1.0
     /// Height above the material under the cutter that a rapid descent stops at before feeding.
     static let approachClearance = 0.5
+    /// Material within this of the stock top counts as the uncut top surface, which links cross at safe height.
+    static let uncutTolerance = 0.05
 
     func tightenedLinks(_ tp: Toolpath, op: Operation) -> Toolpath {
         guard op.kind != .drill, op.kind != .dowelHoles, tp.moves.count > 2 else { return tp }
@@ -101,7 +104,11 @@ extension CAMContext {
             }
             // A straight link must clear everything under it; where that would need more height than the link had
             // (it may have gone round something), keep it as it was.
-            let needed = highest(pos.xy, end.xy) + clearance
+            // A link over the stock's uncut top surface keeps its full safe height: the real top can sit higher than
+            // where Z was probed (a bowed board, an uneven spoilboard), and a 1 mm link drags a groove through it.
+            let top = highest(pos.xy, end.xy)
+            guard top < stockTop - Self.uncutTolerance else { out.append(contentsOf: run); pos = end; continue }
+            let needed = top + clearance
             guard needed <= peak + 1e-9 else { out.append(contentsOf: run); pos = end; continue }
             let travelZ = max(pos.z, end.z, needed)
             // Where the next move is a plunge straight down, the rapid can go on down to just above the material.

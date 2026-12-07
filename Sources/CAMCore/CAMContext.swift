@@ -605,7 +605,14 @@ public final class CAMContext: @unchecked Sendable {
         if placed.modelOutsideStock {
             tp.warnings.append("Part of the model lies outside the stock. Check the stock size and the model position.")
         }
-        let advice = FeedsAndSpeeds.check(tool: op.tool, data: op.cutting, material: .named(job.stock.materialID),
+        let material = Material.named(job.stock.materialID)
+        var cutting = op.cutting
+        if let rpm = material.meltRPM(vBit: op.tool, data: cutting) {
+            tp.notes.append(String(format: "Spindle slowed from %.0f to %.0f rpm: a V-bit's edge cuts at an angle, so its chip is thinner than the feed per tooth, and %@ melts when the bit rubs.", cutting.rpm, rpm, material.name))
+            cutting.rpm = rpm
+            tp.rpm = rpm
+        }
+        let advice = FeedsAndSpeeds.check(tool: op.tool, data: cutting, material: material,
                                           axialDepth: op.typicalAxialDepth)
         tp.warnings.append(contentsOf: advice.warnings)
         if let t = job.activeTestCut, let d = t.depth(for: op.kind) {

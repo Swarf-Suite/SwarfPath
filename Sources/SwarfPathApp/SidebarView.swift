@@ -158,6 +158,10 @@ struct SidebarView: View {
                             .disabled(model.placed == nil || model.autoPlanning)
                         Button { model.addFullProcessing() } label: { Label("Full Processing (auto)", systemImage: "wand.and.stars") }
                         Button { model.mode = .drawArea } label: { Label("Machine an Area… (draw a box)", systemImage: "rectangle.dashed") }
+                        Menu {
+                            Button("With Countersunk Screw Holes") { model.addPickguardSetup(countersink: true) }
+                            Button("Without Countersinks") { model.addPickguardSetup(countersink: false) }
+                        } label: { Label("Pickguard Setup (drill, cut out, chamfer)", systemImage: "guitars") }
                         Button { model.addRestClearing() } label: { Label("Rest Clearing (smaller bit)", systemImage: "arrow.down.right.and.arrow.up.left") }
                             .disabled(model.restSourceOperation == nil)
                         Divider()

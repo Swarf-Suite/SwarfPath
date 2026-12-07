@@ -21,8 +21,35 @@ final class ViewportMTKView: MTKView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
+
+    /// A ring with a centre dot, hot spot in the middle: shown over the stock in the modes that pick a point by clicking.
+    static let pickCursor: NSCursor = {
+        let s: CGFloat = 25
+        let img = NSImage(size: NSSize(width: s, height: s), flipped: false) { _ in
+            let ring = NSBezierPath(ovalIn: NSRect(x: 3, y: 3, width: s - 6, height: s - 6))
+            let dot = NSBezierPath(ovalIn: NSRect(x: s / 2 - 1.5, y: s / 2 - 1.5, width: 3, height: 3))
+            NSColor.black.withAlphaComponent(0.8).setStroke(); ring.lineWidth = 4; ring.stroke()
+            NSColor.white.setStroke(); ring.lineWidth = 2; ring.stroke()
+            NSColor.black.setStroke(); dot.lineWidth = 1; dot.stroke()
+            NSColor.white.setFill(); dot.fill()
+            return true
+        }
+        return NSCursor(image: img, hotSpot: NSPoint(x: s / 2, y: s / 2))
+    }()
+
+    /// The pick cursor while a click-to-pick mode is on and the pointer is over the stock; the arrow otherwise.
+    private func updateCursor(_ e: NSEvent) {
+        guard let model, let placed = model.placed,
+              [.placeTab, .pickEdges, .markSquare, .placeDowel].contains(model.mode),
+              let p = planeHit(e, z: placed.stockTop),
+              p.x >= 0, p.y >= 0, p.x <= placed.stockSize.x, p.y <= placed.stockSize.y
+        else { NSCursor.arrow.set(); return }
+        Self.pickCursor.set()
+    }
+
+    override func cursorUpdate(with e: NSEvent) { updateCursor(e) }
 
     private func ndc(_ e: NSEvent) -> SIMD2<Float> {
         let p = convert(e.locationInWindow, from: nil)
@@ -139,6 +166,10 @@ final class ViewportMTKView: MTKView {
             if !didDrag, let t = pickTriangle(e) { model.pickFace(triangle: t, up: model.mode == .faceUp) }
         case .placeTab:
             if !didDrag, let p = planeHit(e, z: (model.selectedOperation?.tabs.height ?? 0) / 2) { model.addTab(at: p) }
+        case .markSquare:
+            if !didDrag, let top = model.placed?.stockTop, let p = planeHit(e, z: top) { model.clickSquare(at: p) }
+        case .pickEdges:
+            if !didDrag, let top = model.placed?.stockTop, let p = planeHit(e, z: top / 2) { model.toggleEdgePick(at: p) }
         case .placeDowel:
             if !didDrag, let top = model.placed?.stockTop, let p = planeHit(e, z: top) { model.clickDowel(at: p) }
         case .orbit:
@@ -152,6 +183,7 @@ final class ViewportMTKView: MTKView {
     }
 
     override func mouseMoved(with e: NSEvent) {
+        updateCursor(e)
         if let model, model.mode == .placeDowel, let top = model.placed?.stockTop {
             model.dowelHover = planeHit(e, z: top)
             return
@@ -241,6 +273,7 @@ struct ViewportView: NSViewRepresentable {
         var renderer: Renderer?
         var meshVersion = -1, pathVersion = -1, simVersion = -1
         var dowelKey = ""
+        var edgeMarkKey = ""
         var pathKey = ""
         var regionKey = ""
         var stockKey = ""
@@ -313,6 +346,15 @@ struct ViewportView: NSViewRepresentable {
             r.setSimulation(model.simStock, bottom: model.simBottom, analysis: model.simAnalysis, stockTop: model.placed?.stockTop ?? 0)
             r.setOverlay(rect: nil, z: 0, tool: model.simMode && model.simPosition < 1 ? model.simToolPosition : nil)
         }
+        let markOp = model.selectedOperation.flatMap { $0.kind.cutsProfile ? $0 : nil }
+        let profiles = markOp == nil ? [] : model.job.operations.filter { $0.kind.cutsProfile }
+        let mk = "\(model.toolpathVersion)|\(String(describing: markOp?.id))|\(String(describing: try? JSONEncoder().encode(profiles)))|\(String(describing: model.squareStart))|\(model.placed?.stockTop ?? 0)"
+        if mk != c.edgeMarkKey {
+            c.edgeMarkKey = mk
+            let size = model.placed?.stockSize ?? V3(100, 100, 10)
+            let w = min(3, max(0.8, simd_length(V2(size.x, size.y)) / 120))
+            r.setEdgeMarks(model.edgeLayers(), z: model.placed?.stockTop ?? 0, width: w, pending: model.squareStart)
+        }
         let limit = model.simSegmentLimit
         if limit != c.lastLimit {
             c.lastLimit = limit
@@ -333,7 +375,7 @@ struct ViewportView: NSViewRepresentable {
             if model.mode == .placeDowel, let h = model.dowelHover { marks += model.dowelPreview(at: h).map { ($0.0, $0.1 == nil) } }
             r.setDowels(marks, radius: (model.dowelOperation?.tool.radius ?? 3), stockTop: model.placed?.stockTop ?? 0)
         }
-        if model.mode.drawsBox || model.mode == .placeTab || model.mode == .placeDowel {
+        if model.mode.drawsBox || model.mode == .placeTab || model.mode == .pickEdges || model.mode == .markSquare || model.mode == .placeDowel {
             if !r.camera.ortho || r.camera.pitch < 1.57 { applyView(.top, r) }
         }
         v.needsDisplay = true

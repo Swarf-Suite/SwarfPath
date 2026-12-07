@@ -94,7 +94,9 @@ Three targets share one engine:
    `OperationKind`, rejects non-finite moves, and appends warnings (feeds, depth vs flutes or collet stick-out,
    hogging skins, test-cut, below stock). `JobTemplates.fullProcessing` (Templates.swift) picks operations from model traits;
    `JobTemplates.orderedForFewestToolChanges` (Ordering.swift) regroups a job by tool under fixed ordering rules (the
-   sidebar's "Fewer Bit Changes"). `CAMContext.autoPlan(library:material:)` (AutoPlan.swift) is Full Processing with
+   sidebar's "Fewer Bit Changes"; a V-bit chamfer (`Operation.bevelsCutEdge`: Chamfer mode, or Bevel through with square sections) always stays after the profile it finishes, and `holdingCutout(op)` is
+   that profile, whose tabs and onion skin the chamfer avoids). `VOutlineSettings.squareSections` (`EdgeSpan`s) leave
+   parts of a chamfered edge square, fading over `blendLength` through the same `Tabbed` lifts as tabs. `CAMContext.autoPlan(library:material:)` (AutoPlan.swift) is Full Processing with
    bits chosen from the tool library (largest that reach, capped at `autoPlanMaxDiameter`), plus rest passes with
    smaller ticked bits (any size; `clearlySmaller`) only where real material is left, then ordered for fewest changes.
    A helpful bit that is too short for the depth gets a note. `extras` (unticked bits) never go in the plan: the best

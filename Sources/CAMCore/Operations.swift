@@ -741,15 +741,122 @@ extension CAMContext {
     public func countersinkHoles(_ op: Operation) -> [Hole] {
         guard op.kind == .vOutline, op.vOutlineSettings.countersink else { return [] }
         let maxD = op.vOutlineSettings.countersinkMaxHole
-        return detectHoles().filter { $0.floorZ == nil && $0.diameter <= maxD + 1e-6 }
+        let area = profileArea(op)
+        return detectHoles().filter { h in
+            h.floorZ == nil && h.diameter <= maxD + 1e-6 && (area?.contains(h.center) ?? true)
+        }
+    }
+
+    /// The area a profile operation is limited to. A cutout follows whole loops, so it cuts only the loops that lie
+    /// inside the area (a hole drawn around, or the outline when the area covers the part), not every loop of the part.
+    func profileArea(_ op: Operation) -> Region? {
+        guard op.areaID != nil else { return nil }
+        return regions(for: op).first { $0.id == op.areaID }
     }
 
     public func cutoutLoops(_ op: Operation, extra: Double = 0) -> [Loop] {
+        let picks = op.edgePicks ?? []
+        var all = op
+        all.edgePicks = nil
+        if !picks.isEmpty { all.edges = .all }
+        let loops = profileLoops(all, extra: extra)
+        guard !picks.isEmpty else { return loops }
+        let chosen = Set(picks.compactMap { Self.nearestLoop(loops, to: $0) })
+        return loops.indices.filter { chosen.contains($0) }.map { loops[$0] }
+    }
+
+    /// Square sections on a loop, as [start, end] arc lengths (end > start, possibly past the perimeter): each span that
+    /// starts within `minD` (its distance to the nearest loop) of this one, the shorter way round.
+    static func squareLifts(_ path: ClosedPath, spans: [(span: EdgeSpan, minD: Double)]) -> [(Double, Double)] {
+        let P = path.perimeter
+        var lifts: [(Double, Double)] = []
+        for (sp, minD) in spans {
+            let sa = path.param(nearest: sp.a)
+            let da = path.point(at: sa).dist(sp.a)
+            guard da <= minD + 1e-6, da <= 10 else { continue }
+            let sb = path.param(nearest: sp.b)
+            var d = (sb - sa).truncatingRemainder(dividingBy: P)
+            if d < 0 { d += P }
+            guard d > 1e-6 else { continue }
+            lifts.append(d <= P / 2 ? (sa, sa + d) : (sb, sb + P - d))
+        }
+        return lifts
+    }
+
+    /// How much of the chamfer is cut at arc length `u`: 0 in a square section, rising (smoothstep) to 1 over `blend`
+    /// either side of it, nil (full chamfer) away from every section.
+    static func chamferAmount(at u0: Double, lifts: [(Double, Double)], perimeter P: Double, blend L: Double) -> Double? {
+        func mod(_ x: Double) -> Double { let r = x.truncatingRemainder(dividingBy: P); return r < 0 ? r + P : r }
+        let u = mod(u0)
+        var f: Double? = nil
+        for (a, e) in lifts {
+            if mod(u - a) <= e - a + 1e-9 { return 0 }
+            let d = min(mod(a - u), mod(u - e))
+            if d < L { let w = d / L; f = min(f ?? 1, w * w * (3 - 2 * w)) }
+        }
+        return f
+    }
+
+    /// One edge of the part as the viewport shows it for a profile operation: its outline, whether the operation cuts
+    /// it, and for a chamfer how much is chamfered along it (`amount[i]` at `points[i]`: 1 full, 0 square).
+    public struct EdgeMark: Sendable {
+        public var points: [V2]
+        public var cut: Bool
+        public var amount: [Double]?
+    }
+
+    /// Every edge a profile operation could cut, marked with what it does there.
+    public func edgeMarks(_ op: Operation) -> [EdgeMark] {
+        guard op.kind.cutsProfile else { return [] }
+        var all = op
+        all.edgePicks = nil
+        all.edges = .all
+        all.vOutline?.countersink = false
+        let off = profileOffset(op) + op.stockToLeaveXY
+        let shown = profileLoops(all, extra: Self.minProfileOffset - off)
+        let cut = cutoutLoops(op)
+        let cutIdx = Set(cut.compactMap { l in l.points.first.flatMap { Self.nearestLoop(shown, to: $0, within: off + 1) } })
+        let v = op.kind == .vOutline ? op.vOutlineSettings : nil
+        let chamfer = op.bevelsCutEdge
+        let spans: [(span: EdgeSpan, minD: Double)] = chamfer ? (v?.squareSections ?? []).compactMap { sp in
+            let d = shown.map { l -> Double in let p = ClosedPath(l); return p.point(at: p.param(nearest: sp.a)).dist(sp.a) }.min()
+            return d.map { (sp, $0) }
+        } : []
+        return shown.enumerated().map { k, l in
+            let isCut = cutIdx.contains(k)
+            guard isCut, chamfer else { return EdgeMark(points: l.points, cut: isCut, amount: nil) }
+            let path = ClosedPath(l)
+            let lifts = Self.squareLifts(path, spans: spans)
+            let L = min(max(0.5, v?.blendLength ?? 10), path.perimeter / 4)
+            // Resample finely so the fade shows smoothly.
+            let n = max(l.points.count, Int(path.perimeter / 0.5))
+            let pts = (0..<n).map { path.point(at: path.perimeter * Double($0) / Double(n)) }
+            let amt = (0..<n).map { Self.chamferAmount(at: path.perimeter * Double($0) / Double(n), lifts: lifts, perimeter: path.perimeter, blend: L) ?? 1 }
+            return EdgeMark(points: pts, cut: true, amount: amt)
+        }
+    }
+
+    /// The loop passing nearest `p`, if one is within 10 mm (a click on the part's edge picks the loop cut along it).
+    public static func nearestLoop(_ loops: [Loop], to p: V2, within: Double = 10) -> Int? {
+        var best: (Int, Double)?
+        for (k, l) in loops.enumerated() {
+            let path = ClosedPath(l)
+            let d = path.point(at: path.param(nearest: p)).dist(p)
+            if d <= within, d < (best?.1 ?? .infinity) { best = (k, d) }
+        }
+        return best?.0
+    }
+
+    func profileLoops(_ op: Operation, extra: Double = 0) -> [Loop] {
         let r = Float(profileOffset(op) + op.stockToLeaveXY + extra)
         let edges = op.edges
         let sunk = countersinkHoles(op)
+        let area = profileArea(op)
         let g = silhouetteDistance
-        let loops = Contours.isolines(g, levels: [r])[0]
+        // Right next to the outline (a V-bit's point on it) the distance field's contour is a staircase of cells; trace
+        // a couple of cells out, where it's clean, and let `refine` move it in onto the exact offset.
+        let trace = max(r, Float(2 * g.res))
+        let loops = Contours.isolines(g, levels: [trace])[0]
         let fp = footprint
         let edge = g.res * 2
         let maxX = g.origin.x + Double(g.width - 1) * g.res, maxY = g.origin.y + Double(g.height - 1) * g.res
@@ -762,6 +869,7 @@ extension CAMContext {
             let bb = l.bounds
             if bb.min.x < g.origin.x + edge || bb.min.y < g.origin.y + edge || bb.max.x > maxX - edge || bb.max.y > maxY - edge { return nil }
             if l.perimeter < op.tool.diameter { return nil }
+            if let area, !l.points.allSatisfy({ area.contains($0, inflate: Double(r) + 1) }) { return nil }
             let isHole = l.signedArea > 0  // free space on the left => CCW loops sit inside holes
             if isHole && edges == .outline { return nil }
             if !isHole && edges == .holes { return nil }
@@ -770,7 +878,7 @@ extension CAMContext {
                 return nil
             }
             // The grid contour wobbles by up to half a cell; put it on the exact offset of the model outline.
-            let exact = fp.refine(l, level: Double(r), maxShift: 2 * g.res)
+            let exact = fp.refine(l, level: Double(r), maxShift: Double(trace - r) + 2 * g.res)
             return Polyline.simplify(loop: exact, tolerance: 0.01)
         }
     }
@@ -816,7 +924,12 @@ extension CAMContext {
         var b = builder(op)
         let holesFirst: (Loop, Loop) -> Bool = { ($0.signedArea > 0 ? 0 : 1) < ($1.signedArea > 0 ? 0 : 1) }
         let finishLoops = cutoutLoops(op).sorted(by: holesFirst)
-        guard !finishLoops.isEmpty else { throw CAMError.nothingToCut("No outline found for the cutout.") }
+        guard !finishLoops.isEmpty else {
+            if let a = profileArea(op) {
+                throw CAMError.nothingToCut("No whole outline or hole lies inside the area \"\(a.name)\". A cutout cuts complete loops: draw the area around the whole hole (or the whole part).")
+            }
+            throw CAMError.nothingToCut("No outline found for the cutout.")
+        }
         let fin = op.cutoutFinishSettings
         let vOut = op.kind == .vOutline ? op.vOutlineSettings : nil
         // A V-bit's kerf is narrow at the bottom: roughing further out than its width there would leave a loose sliver
@@ -826,10 +939,22 @@ extension CAMContext {
             let kerf = 2 * (max(0, op.tool.tipDiameter / 2) + max(0, -cutoutBottom(op)) * op.tool.vHalfTan)
             allowance = min(allowance, 0.9 * kerf)
         }
-        let chamfer = vOut?.mode == .chamfer
+        let chamfer = op.bevelsCutEdge
+        if chamfer && vOut?.mode == .bevel && holdingCutout(op) == nil {
+            throw CAMError.invalidSettings("\(op.name): square sections need a straight-bit Cutout before this operation. It cuts the outline (square where you marked it), and the V-bit then bevels its wall down to the bottom everywhere else. Click \u{201C}Add the straight-bit cutout\u{201D} in the inspector.")
+        }
         // A chamfer is one light pass along the edge: no roughing, no tabs. An onion skin holds the part instead of tabs.
         let finishing = fin.enabled && allowance > 1e-6 && !chamfer
-        let useTabs = !chamfer && !(vOut?.onionSkin ?? false)
+        let useTabs = !chamfer && !op.onionSkin.enabled
+        // In plastics that melt, the finishing lap's chip is thinner than the feed per tooth (it cuts only `allowance` of
+        // the flat bit's width), so the bit rubs. That lap runs faster, by the chip-thinning factor (at most double, and
+        // no faster than the machine), so its chip is as thick as the roughing passes'.
+        let finishFeed: Double? = {
+            guard finishing, op.tool.kind != .vBit, Material.named(self.job.stock.materialID).meltsWhenRubbing else { return nil }
+            let k = FeedsCalculator.chipThinning(engagementPercent: allowance / max(0.01, op.tool.diameter) * 100)
+            let f = (min(op.cutting.feed * min(2, k), max(op.cutting.feed, MachineProfile.find(self.job.machineID).maxFeed)) / 10).rounded() * 10
+            return f > op.cutting.feed + 1 ? f : nil
+        }()
         var restCutoutWarning: String? = nil
         let zTop = stockTop
         let zBot = cutoutBottom(op)
@@ -850,7 +975,25 @@ extension CAMContext {
             }
         }
         let finishZ = op.tool.passLevels(top: zTop, bottom: zBot, stepdown: op.finishStepdown)
-        let anchors = useTabs ? tabAnchors(op, finishLoops: finishLoops) : []
+        var anchors = useTabs ? tabAnchors(op, finishLoops: finishLoops) : []
+        var tabs = op.tabs
+        var tabTop = tabs.height
+        var tabSnapExtra = 0.0
+        // A chamfer after the cutout that holds the part: the cone widens above its point, so where the chamfer runs
+        // deeper than that cutout's tabs it rises over them (its point stays just above the tab tops).
+        if chamfer, let h = holdingCutout(op), h.tabs.enabled, !h.onionSkin.enabled, h.tabs.height + 0.1 > zBot {
+            tabs = h.tabs
+            tabTop = h.tabs.height + 0.1
+            anchors = tabAnchors(h, finishLoops: cutoutLoops(h))
+            tabSnapExtra = max(0, profileOffset(h) + h.stockToLeaveXY - profileOffset(op))
+        }
+        // Square sections: the chamfer fades out over the blend length into each one, its point rising along the wall
+        // to the top surface, and lifts clear along it.
+        let blendL = max(0.5, vOut?.blendLength ?? 10)
+        let spans: [(span: EdgeSpan, minD: Double)] = chamfer ? (vOut?.squareSections ?? []).compactMap { sp in
+            let d = finishLoops.map { l -> Double in let p = ClosedPath(l); return p.point(at: p.param(nearest: sp.a)).dist(sp.a) }.min()
+            return d.map { (sp, $0) }
+        } : []
 
         // With a trench, each roughing loop gets passes further out from the part (outermost first), matched to it by
         // distance: the offset loops of a hole that's too small for the trench vanish, and that hole is cut as a plain slot.
@@ -890,20 +1033,22 @@ extension CAMContext {
 
         let ramp = max(0.5, op.cutting.rampAngle) * .pi / 180
         let R = op.tool.radius
-        let tabs = op.tabs
-        let tabTop = tabs.height
         var warned = false
 
-        /// A pass loop with its tabs: the lowest Z allowed at each arc length, and where that changes.
-        struct Tabbed { let path: ClosedPath; let P: Double; let breaks: [Double]; let tabZ: (Double) -> Double }
+        /// A pass loop with its tabs: the lowest Z allowed at each arc length, and where that changes. `lifts` are the
+        /// square sections on it, as [start, end] arc lengths (end > start, possibly past the perimeter).
+        struct Tabbed { let path: ClosedPath; let P: Double; let breaks: [Double]; let lifts: [(Double, Double)]; let tabZ: (Double) -> Double }
         func tabbed(_ l: Loop, snap: Double) -> Tabbed {
             let path = ClosedPath(l)
             let P = path.perimeter
             var centres: [Double] = []
             for a in anchors {
                 let s = path.param(nearest: a)
-                if path.point(at: s).dist(a) < snap + 1e-6 { centres.append(s) }
+                if path.point(at: s).dist(a) < snap + tabSnapExtra + 1e-6 { centres.append(s) }
             }
+            let lifts = Self.squareLifts(path, spans: spans)
+            let L = min(blendL, P / 4)
+            func mod(_ x: Double) -> Double { let r = x.truncatingRemainder(dividingBy: P); return r < 0 ? r + P : r }
             let half = tabs.width / 2 + R
             let flank = tabs.shape == .triangular ? tabs.height : 0
             var breaks: [Double] = []
@@ -914,9 +1059,17 @@ extension CAMContext {
                     breaks.append(s)
                 }
             }
-            return Tabbed(path: path, P: P, breaks: breaks) { s in
+            for (a, e) in lifts {
+                breaks += [mod(a), mod(e)]
+                let n = max(4, Int(ceil(L / 0.25)))
+                for i in 1..<n { let o = L * Double(i) / Double(n); breaks += [mod(a - o), mod(e + o)] }
+            }
+            return Tabbed(path: path, P: P, breaks: breaks, lifts: lifts) { s in
                 var z = -Double.infinity
-                let u = s.truncatingRemainder(dividingBy: P)
+                let u = mod(s)
+                if let f = Self.chamferAmount(at: u, lifts: lifts, perimeter: P, blend: L) {
+                    z = max(z, f == 0 ? zTop + 0.5 : zTop - (zTop - zBot) * f)
+                }
                 for c in centres {
                     var d = abs(u - c)
                     d = min(d, P - d)
@@ -929,7 +1082,7 @@ extension CAMContext {
         /// Carries on along a finishing loop from `s0` for a few millimetres, moving smoothly sideways (away from the
         /// part, the way the silhouette distance grows) until the cutter sits `allowance` off the finished wall, where
         /// the roughing passes already cut. The part only ever gets further away, so it can't gouge.
-        func leadOut(_ t: Tabbed, from s0: Double, z: Double) {
+        func leadOut(_ t: Tabbed, from s0: Double, z: Double, feed: Double?) {
             let L = min(t.P / 4, max(R, 4 * allowance))
             guard L > 1e-6 else { return }
             let g = silhouetteDistance
@@ -948,7 +1101,7 @@ extension CAMContext {
                 let u = min(1, max(0, (s - s0) / L))
                 let w = u * u * (3 - 2 * u)  // smoothstep: leaves the wall tangentially
                 let p = t.path.point(at: s) + normal(at: s) * (side * allowance * w)
-                b.cut(V3(p, max(z, t.tabZ(s))))
+                b.cut(V3(p, max(z, t.tabZ(s))), feed: feed)
             }
         }
 
@@ -962,29 +1115,41 @@ extension CAMContext {
             if !regions(for: op).isEmpty && !warned && loops.contains(where: { l in l.0.points.contains { isForbiddenXY($0, z: zBot, op: op, inflate: R) } }) {
                 warned = true
             }
-            if loops.count == 1 {
+            if loops.count == 1, let lift = tabbed(loops[0].0, snap: loops[0].1).lifts.first {
+                // A chamfer with square sections: start and end inside one, where the bit is clear of the part, and let
+                // the fades take it down and up: a lap per level, no ramp and no mark where it starts.
+                let t = tabbed(loops[0].0, snap: loops[0].1)
+                let s0 = (lift.0 + lift.1) / 2
+                b.travel(to: V3(t.path.point(at: s0), zTop + 0.5), approachZ: zTop + 1)
+                for z in job.levels {
+                    for (s, p) in t.path.samples(from: s0, to: s0 + t.P, breaks: t.breaks).dropFirst() {
+                        b.cut(V3(p, max(z, t.tabZ(s))))
+                    }
+                }
+            } else if loops.count == 1 {
                 // One pass: ramp down continuously, lap after lap.
                 let loop = loops[0].0.starting(near: b.pos.xy)
                 let t = tabbed(loop, snap: loops[0].1)
                 var cursor = 0.0
                 var zPrev = zTop
                 b.travel(to: V3(loop.points[0], zTop), approachZ: zTop + 1)
+                let lapFeed = job.finish ? finishFeed : nil
                 for z in job.levels {
                     let dz = zPrev - z
                     let rampLen = min(t.P, dz / tan(ramp))
                     for (s, p) in t.path.samples(from: cursor, to: cursor + rampLen, breaks: t.breaks).dropFirst() {
                         let zr = zPrev - dz * min(1, (s - cursor) / max(rampLen, 1e-9))
-                        b.cut(V3(p, max(zr, t.tabZ(s))))
+                        b.cut(V3(p, max(zr, t.tabZ(s))), feed: lapFeed)
                     }
                     for (s, p) in t.path.samples(from: cursor + rampLen, to: cursor + rampLen + t.P, breaks: t.breaks).dropFirst() {
-                        b.cut(V3(p, max(z, t.tabZ(s))))
+                        b.cut(V3(p, max(z, t.tabZ(s))), feed: lapFeed)
                     }
                     cursor += rampLen + t.P
                     zPrev = z
                 }
                 // Finishing: stopping on the finished wall and lifting there leaves a mark. Run on past the end of the
                 // last lap while easing off the wall by the allowance, into the slot the roughing left, then lift.
-                if job.finish { leadOut(t, from: cursor, z: zPrev) }
+                if job.finish { leadOut(t, from: cursor, z: zPrev, feed: lapFeed) }
             } else {
                 // Trench: at each level, the outer passes and then the one at the part. Between passes the tool stays
                 // down, crossing at the last level that is cleared all the way across (raised over any tab). The pass at
@@ -1038,14 +1203,25 @@ extension CAMContext {
         if op.kind == .cutout && op.tool.kind == .vBit {
             tp.warnings.append("A cutout keeps a V-bit's centre a full radius off the part, so its point runs outside the outline and the part comes out oversize. Use a V-Bit Outline operation to put the point on the outline.")
         }
-        if op.kind == .cutout && Material.named(job.stock.materialID).meltsWhenRubbing && finishing && allowance < Self.meltSafeAllowance - 1e-9 {
-            tp.warnings.append(String(format: "Risk of melting: a %.2f mm finishing skin is too thin to make a proper chip in plastic, so the bit rubs and heats the edge. Leave at least %.1f mm for the finishing pass.", allowance, Self.meltSafeAllowance))
+        if op.kind == .cutout && Material.named(job.stock.materialID).meltsWhenRubbing && finishing && op.tool.kind != .vBit {
+            // Even after speeding up, a thin skin leaves the finishing chip thinner than the roughing passes'. The machine's
+            // top feed limits the speed-up; the skin that it covers is where 1 / (2√(ae(1 − ae))) equals the speed-up.
+            let k = FeedsCalculator.chipThinning(engagementPercent: allowance / max(0.01, op.tool.diameter) * 100)
+            let m = max(1, (finishFeed ?? op.cutting.feed) / op.cutting.feed)
+            if k > m * 1.05 || allowance < Self.meltSafeAllowance - 1e-9 {
+                let ae = (1 - (max(0, 1 - 1 / (m * m))).squareRoot()) / 2
+                let need = max(Self.meltSafeAllowance, (op.tool.diameter * ae * 10).rounded(.up) / 10)
+                tp.warnings.append(String(format: "Risk of melting: a %.2f mm finishing skin makes a chip only %.0f%% as thick as the roughing passes', even at %.0f mm/min, so the bit rubs and heats the edge. Leave about %.1f mm for the finishing pass, or lower the spindle speed.", allowance, 100 * m / k, finishFeed ?? op.cutting.feed, need))
+            }
         }
         if let v = vOut, v.mode == .bevel {
-            let depth = stockTop  // the bevel meets the outline at the stock bottom
+            let depth = stockTop - (chamfer ? zBot : 0)  // the bevel meets the outline at the stock bottom
             tp.notes.append(String(format: "Bevel %.1f° from vertical, %.2f mm wide at the top.", op.tool.vAngle / 2, depth * op.tool.vHalfTan))
         } else if let v = vOut {
             tp.notes.append(String(format: "Chamfer %.2f mm wide and %.2f mm deep.", v.chamferWidth, stockTop - zBot))
+        }
+        if let f = finishFeed {
+            tp.notes.append(String(format: "Finishing pass at %.0f mm/min (×%.2f): it cuts only %.2f mm of the bit's width, so it goes faster to keep the chip thick enough not to melt %@.", f, f / op.cutting.feed, allowance, Material.named(job.stock.materialID).name))
         }
         if warned { tp.warnings.append("Cutout passes through a keep-out region; keep-outs are not applied to cutouts.") }
         if noRoom > 0 {
@@ -1076,16 +1252,27 @@ extension CAMContext {
     public func cutoutBottom(_ op: Operation) -> Double {
         var z = max(-op.throughDepth, depthFloor(op) ?? -.infinity)
         if op.stockToLeaveZ.isFinite && op.stockToLeaveZ > 0 { z = max(z, op.stockToLeaveZ) }
-        if op.kind == .vOutline {
-            let v = op.vOutlineSettings
-            switch v.mode {
-            case .chamfer:
-                return max(z, stockTop - max(0.01, v.chamferWidth) / op.tool.vHalfTan)
-            case .bevel:
-                if v.onionSkin { z = max(z, max(0.05, v.onionSkinThickness)) }
-            }
+        if op.bevelsCutEdge {
+            // A chamfer stops at its depth; a bevel with square sections runs down the straight-bit cutout's wall to the
+            // stock bottom (that cutout already cut through, so going deeper would only leave a step at the bottom edge).
+            z = op.vOutlineSettings.mode == .chamfer
+                ? max(z, stockTop - max(0.01, op.vOutlineSettings.chamferWidth) / op.tool.vHalfTan)
+                : max(0, depthFloor(op) ?? 0)
+            // An onion skin holding the part: the point stays above it (the cone only widens upwards).
+            if let h = holdingCutout(op), h.onionSkin.enabled { z = max(z, max(0.05, h.onionSkin.thickness) + 0.05) }
+            return z
         }
+        if op.kind.cutsProfile && op.onionSkin.enabled { z = max(z, max(0.05, op.onionSkin.thickness)) }
         return z
+    }
+
+    /// The cutout that holds the part while a chamfer runs: the last enabled flat-cut profile before it on its side.
+    func holdingCutout(_ op: Operation) -> Operation? {
+        guard let i = job.operations.firstIndex(where: { $0.id == op.id }) else { return nil }
+        return job.operations[..<i].last { h in
+            h.enabled && h.machiningSide == op.machiningSide && h.kind.cutsProfile
+                && !h.bevelsCutEdge
+        }
     }
 
     /// Merge collinear consecutive feed moves.

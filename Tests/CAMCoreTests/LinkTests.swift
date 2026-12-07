@@ -49,9 +49,39 @@ import simd
                 if m.to.z > p.z && cutBefore && i + 1 < tp.moves.count && tp.moves[i + 1].kind == .rapid { climbed += m.to.z - p.z; links += 1 }
             }
         }
-        // Each link used to climb to safe Z (5 mm above the stock, about 9 mm on average here); now only over what's
-        // in the way.
+        // Links that stay inside cut areas climb only over what's in the way; links over the uncut top (the bosses and
+        // ribs reach it here) go to safe Z, so the average sits between the two.
         #expect(links > 0)
-        #expect(climbed / Double(links) < 6, "average climb \(climbed / Double(links)) mm")
+        #expect(climbed / Double(links) < 9, "average climb \(climbed / Double(links)) mm")
+    }
+
+    /// Moving between separate cuts across the uncut top of the stock (holes in a plate) goes at full safe height,
+    /// never 1 mm above the surface: the real top can be higher than where Z was probed.
+    @Test func linksOverTheUncutTopStayAtSafeHeight() throws {
+        var job = Job()
+        job.quality = .normal
+        // Three separate pockets cut down from the top, far apart, so every link between them crosses uncut stock.
+        var pockets = CAMCore.Operation(kind: .pocket, tool: lib.closest(kind: .flat, diameter: 4)!)
+        job.operations = [pockets]
+        let model = STL.merge([STL.box(V3(120, 60, 6)),
+                               STL.box(V3(20, 60, 3), at: V3(0, 0, 6)), STL.box(V3(20, 60, 3), at: V3(50, 0, 6)),
+                               STL.box(V3(20, 60, 3), at: V3(100, 0, 6))])
+        let ctx = CAMContext(raw: model, job: job)
+        let tp = try ctx.generate(job.operations[0])
+        var sim = StockSimulator(stockSize: ctx.placed.stockSize, resolution: 0.25)
+        var p = tp.start, checked = 0
+        for m in tp.moves {
+            defer { p = m.to }
+            if m.kind != .rapid { sim.cut(from: p, to: m.to, tool: tp.tool); continue }
+            guard simd_distance(p.xy, m.to.xy) > 1 else { continue }
+            // A sideways rapid over any uncut top surface must be at safe Z.
+            let n = Int(ceil(simd_distance(p.xy, m.to.xy) / 0.25))
+            let overTop = (0...n).contains { s in
+                let q = p.xy + (m.to.xy - p.xy) * (Double(s) / Double(n))
+                return Double(sim.stock.nearest(q)) > ctx.placed.stockTop - 0.05
+            }
+            if overTop { checked += 1; #expect(m.to.z >= ctx.safeZ - 1e-6, "rapid at Z\(m.to.z) over the uncut top") }
+        }
+        #expect(checked > 0)
     }
 }

@@ -293,6 +293,10 @@ open build/SwarfPath.app</pre>
   <p>The cutout follows the outside of the model, offset by the tool radius, and goes through the stock by <b>Cut below stock</b> (0.3 mm by default).
     <b>Cut</b> chooses <b>Outline and holes</b> (holes go first, while the part is still held at the edges), <b>Outline only</b> or
     <b>Holes only</b>. Holes only is how a pickguard gets straight-walled pickup routes before a V-bit bevels the outside (chapter 10).</p>
+  <p><b>Pick edges by clicking</b> (or the toolbar's hand button) lets you choose the loops yourself: click on or next to an edge of the
+    part in the top view, the outline or any hole, and only the loops you pick are cut. Click a picked edge again to drop it, or
+    <b>Clear</b> to go back to the Cut setting. A cutout limited to a <b>Machine Area</b> cuts only the loops that lie wholly inside the area,
+    so drawing an area round a pickup hole and choosing Cutout cuts just that hole.</p>
   <p>A cutout positions its bit as a flat cutter. With a V-bit it warns you and suggests <b>V-Bit Outline</b> instead.</p>
   <h3>Rough, then finish</h3>
   <p>On by default. The <b>roughing</b> passes cut at your normal stepdown but stay <b>0.5 mm</b> (<b>Roughing leaves</b>) off the part.
@@ -317,7 +321,9 @@ open build/SwarfPath.app</pre>
     <li>Tabs cross the whole width of the trench.</li>
     <li>Where the stock margin is small and the outer pass runs beyond the stock edge, those stretches cut nothing and run at the machine's fastest feed.</li>
   </ul>
-  <h3>Holding tabs</h3>
+  <h3>Holding tabs, or an onion skin</h3>
+  <p><b>Onion skin instead of tabs</b> (Cutout and V-Bit Outline) stops the cut a thin skin above the stock bottom all round, 0.2 mm by
+    default, so there are no tab marks on the edge. Snap the part free and trim the skin with a knife; it suits thin plastic best.</p>
   <ul>
     <li><b>Tabs per loop</b> places tabs automatically and moves them onto straight sections where possible. Or click <b>Place tabs by clicking</b> and click on the outline.</li>
     <li><b>Width</b>, <b>Height</b> (above the stock bottom) and <b>Shape</b> (triangular/ramped or rectangular).</li>
@@ -338,12 +344,33 @@ open build/SwarfPath.app</pre>
     <li>Roughing passes stay <b>Roughing leaves</b> outside the outline (less with a narrow bit, so no loose sliver is left between
       the cuts). The finishing pass cuts the bevel, then eases off into the roughing slot before lifting, as a cutout does.</li>
     <li><b>Cut below stock</b> moves the path out to match, so the bottom edge is still exact.</li>
-    <li><b>Onion skin</b> leaves a thin floor (0.2 mm by default) instead of tabs. Tabs mark a visible edge on thin plastic; snap the part
-      free and trim the skin with a knife.</li>
+    <li><b>Onion skin</b> leaves a thin floor instead of tabs, as on a cutout (chapter 9). The point then follows the outline at the
+      skin's height.</li>
   </ul>
   <h3>Chamfer top edge</h3>
   <p>One pass along the top edge of a part already cut out with a flat bit. Set the <b>chamfer width</b> (or its depth: the other follows
-    from the bit angle). No tabs are needed.</p>
+    from the bit angle). No tabs are needed. If the cutout before it has tabs, the chamfer rises over them rather than nicking their tops,
+    and it always stays above an onion skin. Fewer Bit Changes keeps a chamfer after the cutout it finishes.</p>
+  <h3>Seeing which edges get which bit</h3>
+  <p>Select a Cutout or V-Bit Outline and the top view colours every edge of the part: <b>blue</b> where a flat bit leaves
+    a straight edge, <b>orange</b> where a V-bit bevels or chamfers it (blending from orange to blue where a chamfer fades into a
+    square section), and <b>thin grey</b> where nothing cuts it. Every enabled profile operation on side A is shown at once: the
+    selected one is drawn wide and the others narrow, and the <b>Edges</b> key at the top right says which is which.</p>
+  <h3>Square sections</h3>
+  <p>To leave part of an edge square (for example where a pickguard meets the neck pocket), click <b>Mark by clicking</b> under
+    <b>Square sections</b>, then click where the section starts and where it ends on the edge (it runs the shorter way round). Along it the
+    edge stays square, and over the <b>Blend length</b> (10 mm) on each side the chamfer narrows smoothly to nothing, so there's no step.
+    Click inside a section to remove it, or <b>Clear</b> to remove them all.</p>
+  <p>Square sections work with <b>Bevel through</b> too. The V-bit can't leave an edge square on its own, so a straight-bit
+    <b>Cutout</b> runs first and cuts the edge through; the V-bit then bevels that wall all the way down to the bottom, except along the
+    square sections, where it fades out the same way. If there's no such cutout before it, the inspector offers <b>Add the Straight-Bit
+    Cutout</b>, which copies the V-bit operation's edges, tabs and onion skin. That cutout's tabs or onion skin hold the part, and the
+    bevel stays above them.</p>
+  <h3>Pickguard Setup</h3>
+  <p><b>+ → Pickguard Setup</b> adds three operations in order: <b>Drill</b> for the round screw holes, a flat-bit <b>Cutout</b> for the
+    outline and every hole (the smallest single-flute bit in plastics), and a <b>V-Bit Chamfer</b> with the V-bit closest to 90°, chamfering
+    about 80% of the sheet thickness. Choose <i>With Countersunk Screw Holes</i> to have the chamfer countersink them too. This is usually
+    better than Bevel through: the flat bit sets the size, and the V-bit only removes a small wedge, so there's less heat in plastic.</p>
   <h3>Pickguards: straight holes, bevelled outline</h3>
   <p>Pickup and control cavities are better cut with straight walls. Set the V-Bit Outline's <b>Cut</b> to <b>Outline only</b> and add a
     Cutout set to <b>Holes only</b> with a flat bit before it, or click <b>Cut holes with a straight bit</b>, which does both. A new V-Bit
@@ -363,8 +390,17 @@ open build/SwarfPath.app</pre>
   <h3>Plastics that melt</h3>
   <p>PVC, acrylic and HDPE melt when the bit rubs instead of cutting. For these materials a new operation slows the spindle (to no less than
     8,000 rpm) until each chip is near the thick end of the bit's range, and only then raises the feed. So a two-flute bit runs at a
-    lower spindle speed than a single-flute one for the same feed. Thin chips get a "risk of melting" warning, and a cutout whose
-    finishing pass takes less than 0.3 mm is warned too, because a thin skin melts rather than cuts. Blow chips clear if you can.</p>
+    lower spindle speed than a single-flute one for the same feed. Thin chips get a "risk of melting" warning.</p>
+  <p>Two kinds of pass make thinner chips than the feed suggests, so SwarfPath adjusts them when the toolpath is made (the
+    operation's notes say so):</p>
+  <ul>
+    <li><strong>A cutout's finishing pass</strong> cuts only a narrow skin of the bit's width, which thins the chip. That lap runs
+      faster to make up for it, up to the machine's top feed. If that isn't enough, the operation warns and suggests a thicker
+      skin: about 1 mm for a 4 mm bit.</li>
+    <li><strong>A V-bit</strong> cuts with an angled edge, so its chip is the feed per tooth × sin(half the angle): 0.71 of it for a
+      90° bit. Its spindle is slowed so the real chip is thick enough.</li>
+  </ul>
+  <p>Fewer, deeper roughing passes also help, because the chips are recut less. Blow chips clear if you can.</p>
 </section>
 
 <section class="chapter">

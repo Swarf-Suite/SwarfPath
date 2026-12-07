@@ -198,7 +198,10 @@ struct ViewportOverlay: View {
             HStack(alignment: .top) {
                 viewControls
                 Spacer()
-                legend
+                VStack(alignment: .trailing, spacing: 8) {
+                    legend
+                    edgeKey
+                }
             }
             HStack(alignment: .top) {
                 toolPalette
@@ -252,7 +255,8 @@ struct ViewportOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .help(m.label)
-                .disabled(model.placed == nil || (m == .placeTab && model.selectedOperation?.kind != .cutout)
+                .disabled(model.placed == nil || ((m == .placeTab || m == .pickEdges) && model.selectedOperation?.kind.cutsProfile != true)
+                          || (m == .markSquare && model.selectedOperation?.kind != .vOutline)
                           || (m == .placeDowel && (model.job.activeFlip == nil || model.dowelOperation == nil)))
             }
         }
@@ -267,7 +271,11 @@ struct ViewportOverlay: View {
             case .faceDown: return "Click a face to lay it flat on the bed"
             case .drawKeepOut: return "Drag a rectangle over features that must not be milled"
             case .drawArea: return "Drag a box over a feature to machine just that part, such as a truss-rod slot: then Auto Plan it or pick its operations"
-            case .placeTab: return model.selectedOperation?.kind == .cutout ? "Click along the cutout path to add tabs" : "Select a Cutout operation first"
+            case .placeTab: return model.selectedOperation?.kind.cutsProfile == true ? "Click along the cutout path to add tabs" : "Select a Cutout or V-Bit Outline operation first"
+            case .markSquare:
+                guard model.selectedOperation?.kind == .vOutline else { return "Select a V-Bit Outline first" }
+                return model.squareStart == nil ? "Click where a square (unbevelled) section starts on the edge; click inside a section to remove it" : "Now click where the square section ends"
+            case .pickEdges: return model.selectedOperation?.kind.cutsProfile == true ? "Click the part's edges to cut: the outline or a hole. Click a picked edge again to drop it" : "Select a Cutout or V-Bit Outline operation first"
             case .placeDowel: return "Click in the waste to add a mirrored dowel pair; click a hole to remove it"
             case .orbit: return ""
             }
@@ -280,6 +288,35 @@ struct ViewportOverlay: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// What the coloured bands on the selected profile's edges mean.
+    @ViewBuilder var edgeKey: some View {
+        if let op = model.selectedOperation, op.kind.cutsProfile, op.machiningSide == .a, !model.simMode {
+            let profiles = model.job.operations.filter { $0.kind.cutsProfile && $0.machiningSide == .a && ($0.enabled || $0.id == op.id) }
+            let straight = profiles.contains { $0.kind == .cutout }
+                || profiles.contains { $0.kind == .vOutline && !$0.vOutlineSettings.squareSections.isEmpty }
+            let vBit = profiles.contains { $0.kind == .vOutline }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Edges").font(.caption.bold())
+                if straight { keyRow(Renderer.straightColor, "Straight edge (flat bit)") }
+                if vBit { keyRow(Renderer.chamferColor, "Bevel / chamfer (V-bit)") }
+                keyRow(Renderer.uncutColor, "Not cut", thin: true)
+                if profiles.count > 1 {
+                    Text("Wide: \(op.name). Narrow: other operations.").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .padding(8)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    func keyRow(_ c: SIMD4<Float>, _ text: String, thin: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z)))
+                .frame(width: 18, height: thin ? 3 : 7)
+            Text(text).font(.caption)
+        }
     }
 
     var legend: some View {

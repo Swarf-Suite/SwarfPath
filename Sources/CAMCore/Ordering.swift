@@ -7,7 +7,8 @@ import Foundation
 /// - facing keeps its place relative to everything else;
 /// - 3D finishing (parallel, waterline) comes after the roughing and pockets that clear its area, or a ball nose would
 ///   plunge into uncut material;
-/// - cutouts that cut the part free stay after everything else on their side.
+/// - cutouts that cut the part free stay after everything else on their side, except chamfers along their edges, which
+///   come after them.
 /// Within those, operations with the tool in the spindle go first; when the tool must change, the earliest operation
 /// (in the current order) that may run next decides the new tool. Otherwise the current order is kept.
 extension JobTemplates {
@@ -20,8 +21,11 @@ extension JobTemplates {
     /// True for a cutout that cuts the part free (not one that stops above the stock bottom or at a depth limit).
     static func cutsFree(_ op: Operation) -> Bool {
         op.kind.cutsProfile && !(op.stockToLeaveZ > 0) && op.maxDepth == nil
-            && !(op.kind == .vOutline && (op.vOutlineSettings.onionSkin || op.vOutlineSettings.mode == .chamfer))
+            && !op.onionSkin.enabled && !op.bevelsCutEdge
     }
+
+    /// A V-bit chamfer along edges an earlier cutout made.
+    static func isChamfer(_ op: Operation) -> Bool { op.bevelsCutEdge }
 
     /// Clears bulk material that a 3D finish relies on being gone.
     static func clearsForFinishing(_ op: Operation) -> Bool {
@@ -51,7 +55,10 @@ extension JobTemplates {
                     if isFinish(b) && clearsForFinishing(a) { before = true }
                     // A slot cut from what's left must see the clearing above it done first.
                     if b.kind == .slot && b.cutsLeftoverOnly && clearsForFinishing(a) && i < j { before = true }
-                    if cutsFree(b) && (!cutsFree(a) || i < j) { before = true }
+                    // A chamfer needs the edge it runs along: it stays after the cutouts, which stay after the rest.
+                    if cutsFree(b) && !isChamfer(a) && (!cutsFree(a) || i < j) { before = true }
+                    if isChamfer(b) && a.kind.cutsProfile && !isChamfer(a) { before = true }
+                    if isChamfer(b) && isChamfer(a) && i < j { before = true }
                     if before { must[j].insert(i) }
                 }
             }

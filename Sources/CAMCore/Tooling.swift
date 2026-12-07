@@ -202,10 +202,7 @@ public struct Material: Codable, Sendable, Identifiable, Equatable, Hashable {
     public func apply(_ d: CuttingData, tool: Tool) -> CuttingData {
         var o = apply(d)
         guard meltsWhenRubbing, o.rpm > 0, o.feed > 0 else { return o }
-        // The calculator's range (which allows for a V-bit's narrow point), but clear of the low-chip warning.
-        let r = FeedsCalculator.recommendedRange(tool: tool, material: self)
-        let win = FeedsAndSpeeds.window(tool: tool, material: self)
-        let want = min(win.upperBound, max(win.lowerBound * 1.15, r.lowerBound + (r.upperBound - r.lowerBound) * FeedsCalculator.meltTarget))
+        let want = meltChip(tool: tool)
         let z = Double(max(1, tool.flutes))
         guard o.feed / o.rpm / z < want else { return o }
         let rpm = max(Self.meltMinRPM, (o.feed / (z * want) / 100).rounded(.down) * 100)
@@ -216,6 +213,29 @@ public struct Material: Codable, Sendable, Identifiable, Equatable, Hashable {
             o.feed = feed
         }
         return o
+    }
+
+    /// Chip load (mm per tooth) that plastics that melt aim for with this bit: the calculator's range (which allows for a
+    /// V-bit's narrow point) near its thick end, but clear of the low-chip warning.
+    public func meltChip(tool: Tool) -> Double {
+        let r = FeedsCalculator.recommendedRange(tool: tool, material: self)
+        let win = FeedsAndSpeeds.window(tool: tool, material: self)
+        return min(win.upperBound, max(win.lowerBound * 1.15, r.lowerBound + (r.upperBound - r.lowerBound) * FeedsCalculator.meltTarget))
+    }
+
+    /// Spindle speed for a V-bit in a plastic that melts. The cone's edge meets the material at half the bit's angle, so
+    /// its chip is the feed per tooth × sin(half angle): 0.71 of it for a 90° bit. Returns a slower speed (never below
+    /// `meltMinRPM`) that makes that real chip thick enough, or nil when the current one already is.
+    public func meltRPM(vBit tool: Tool, data: CuttingData) -> Double? {
+        guard meltsWhenRubbing, tool.kind == .vBit, data.rpm > 0, data.feed > 0 else { return nil }
+        let lead = sin(min(179, max(1, tool.vAngle)) / 2 * .pi / 180)
+        let z = Double(max(1, tool.flutes))
+        // `meltChip` is scaled down for the narrow point, but a chamfer or bevel cuts with the cone's strong body: aim for
+        // at least twice the material's thinnest chip.
+        let want = max(meltChip(tool: tool), 2 * chipLoadRange.lowerBound)
+        guard data.feed / data.rpm / z * lead < want * 0.98 else { return nil }
+        let rpm = max(Self.meltMinRPM, (data.feed * lead / (z * want) / 100).rounded(.down) * 100)
+        return rpm < data.rpm - 1 ? rpm : nil
     }
 
     /// Slowest spindle and fastest feed the melt adjustment uses: a typical trim router's range and a hobby machine's feed.

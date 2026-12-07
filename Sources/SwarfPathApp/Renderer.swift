@@ -120,6 +120,63 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var pathSegmentToVertex: [Int] = []
     private var overlayLineBuf: MTLBuffer?, overlayLineCount = 0  // rubber band, tool marker
     private var dowelLineBuf: MTLBuffer?, dowelLineCount = 0  // dowel holes: green = usable, red = not
+    private var edgeMarkBuf: MTLBuffer?, edgeMarkCount = 0  // the selected profile's edges: bands drawn on the stock top
+
+    static let straightColor = SIMD4<Float>(0.15, 0.75, 1.0, 0.95)
+    static let chamferColor = SIMD4<Float>(1.0, 0.55, 0.1, 0.95)
+    static let uncutColor = SIMD4<Float>(0.6, 0.6, 0.6, 0.55)
+
+    /// Bands along the part's edges for its profile operations: blue where a straight bit cuts (or a chamfer leaves the
+    /// edge square), orange where a V-bit chamfers or bevels, blending between; wide for the selected operation and
+    /// narrower for the others; thin grey where none of them cuts. `pending` marks the first click of a square section.
+    func setEdgeMarks(_ layers: [ProjectModel.EdgeLayer], z: Double, width: Double, pending: V2?) {
+        var t: [LineVertex] = []
+        let zf = Float(z) + 0.1
+        func band(_ pts: [V2], _ w: Double, _ color: (Int) -> SIMD4<Float>) {
+            let n = pts.count
+            guard n >= 2 else { return }
+            var normals: [V2] = []
+            for i in 0..<n {
+                let a = pts[(i + n - 1) % n], b = pts[i], c = pts[(i + 1) % n]
+                func perp(_ d: V2) -> V2 { let l = simd_length(d); return l > 1e-9 ? V2(-d.y, d.x) / l : .zero }
+                var m = perp(b - a) + perp(c - b)
+                let l = simd_length(m)
+                m = l > 1e-9 ? m / l : perp(c - b)
+                let cosHalf = max(0.35, simd_dot(m, perp(c - b)))
+                normals.append(m / cosHalf)
+            }
+            for i in 0..<n {
+                let j = (i + 1) % n
+                let h = w / 2
+                let p0 = pts[i] + normals[i] * h, p1 = pts[i] - normals[i] * h
+                let q0 = pts[j] + normals[j] * h, q1 = pts[j] - normals[j] * h
+                let ci = color(i), cj = color(j)
+                func v(_ p: V2, _ c: SIMD4<Float>) -> LineVertex { LineVertex(pos: SIMD3(Float(p.x), Float(p.y), zf), color: c) }
+                t += [v(p0, ci), v(p1, ci), v(q0, cj), v(q0, cj), v(p1, ci), v(q1, cj)]
+            }
+        }
+        for l in layers { for m in l.marks where !m.cut { band(m.points, width * 0.3, { _ in Self.uncutColor }) } }
+        for l in layers.sorted(by: { !$0.selected && $1.selected }) {
+            let w = l.selected ? width : width * 0.45
+            for m in l.marks where m.cut {
+                if let a = m.amount {
+                    band(m.points, w) { i in
+                        let f = Float(a[i])
+                        return Self.straightColor * (1 - f) + Self.chamferColor * f
+                    }
+                } else {
+                    band(m.points, w) { _ in l.vBit ? Self.chamferColor : Self.straightColor }
+                }
+            }
+        }
+        if let p = pending {
+            let c = SIMD4<Float>(1, 1, 1, 1)
+            let r = width * 1.6
+            let ring = (0...24).map { k -> V2 in let a = Double(k) / 24 * 2 * .pi; return p + V2(cos(a), sin(a)) * r }
+            band(Array(ring.dropLast()), width * 0.5, { _ in c })
+        }
+        edgeMarkBuf = t.isEmpty ? nil : buffer(t); edgeMarkCount = t.count
+    }
     private var heightTex: MTLTexture?, devTex: MTLTexture?
     /// Underside of the simulated stock after side-B cuts (nil for one-sided jobs).
     private var bottomTex: MTLTexture?, bottomDevTex: MTLTexture?
@@ -481,6 +538,12 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setDepthStencilState(depthOff)
             enc.setVertexBuffer(b, offset: 0, index: 0)
             enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: overlayLineCount)
+        }
+        if let b = edgeMarkBuf, edgeMarkCount > 0, !showSim {
+            enc.setRenderPipelineState(lineBlendPipe)
+            enc.setDepthStencilState(depthOff)
+            enc.setVertexBuffer(b, offset: 0, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: edgeMarkCount)
         }
         if let b = dowelLineBuf, dowelLineCount > 0 {
             enc.setRenderPipelineState(lineBlendPipe)

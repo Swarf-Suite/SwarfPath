@@ -128,7 +128,10 @@ V-Bit Outline, countersinks and the PVC material are in. Loose ends:
 
 - **Try it on real pickguard sheet.** Check that the bevel's bottom edge comes out on size, that the onion skin trims cleanly, and that
   the melt-aware feeds (spindle down to 8,000 rpm before the feed rises) don't melt PVC with a 2-flute 90° bit. Tune `meltTarget`.
-- **The app's Pickguard setup button** only splits the holes into a straight-bit cutout; it doesn't add the Drill for screw holes.
+- **Pickguard Setup and square sections** (drill, flat cutout, V-bit chamfer that fades into marked square sections) are untried in the
+  app and on sheet. Check the fade looks right on a curve and the chamfer clears the tabs.
+- **Square sections with Bevel through** need a straight-bit cutout of the whole edge first (`Operation.bevelsCutEdge`). A
+  cutout of just the square stretches (a partial loop) would save cutting time and keep the part held by uncut stock.
 - **Countersinks need round holes.** Slots and odd shapes are left alone; a countersink at a hand-placed point isn't possible yet.
 - **Air blast (M7/M8)** per operation would help clear plastic chips.
 

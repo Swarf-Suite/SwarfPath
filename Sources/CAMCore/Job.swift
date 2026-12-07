@@ -100,12 +100,18 @@ public enum VOutlineMode: String, Codable, Sendable, CaseIterable, Identifiable 
 }
 
 /// V-bit outline settings (`OperationKind.vOutline`). Roughing, finishing allowance and tabs come from the cutout settings.
+public struct OnionSkin: Codable, Sendable, Equatable {
+    public var enabled = false
+    public var thickness = 0.2
+    public init(enabled: Bool = false, thickness: Double = 0.2) { self.enabled = enabled; self.thickness = thickness }
+}
+
 public struct VOutlineSettings: Codable, Sendable, Equatable, Hashable {
     public var mode: VOutlineMode = .bevel
     /// Chamfer mode: width of the chamfer on the top face (mm). Its depth follows from the bit's angle.
     public var chamferWidth = 1.0
-    /// Bevel mode: stop `onionSkinThickness` above the stock bottom, with no tabs. The thin skin holds the part (tabs leave
-    /// marks on a visible edge); snap it free and trim.
+    /// Where the onion skin was kept before it became `Operation.onion`, shared with Cutout. Read only by
+    /// `Operation.onionSkin` for projects saved in between.
     public var onionSkin = false
     public var onionSkinThickness = 0.2
     /// Countersink round through-holes up to `countersinkMaxHole` across, with the same bit.
@@ -118,7 +124,26 @@ public struct VOutlineSettings: Codable, Sendable, Equatable, Hashable {
     /// How far the bit's point may go below the stock bottom when countersinking (mm).
     public var maxIntoSpoilboard = 1.0
     public static let countersinkAngles: [Double] = [82, 90]
+    /// Stretches of edge left square (no chamfer or bevel), and how long the bevel takes to fade out into each. With
+    /// Bevel through, they make the operation bevel the wall a straight-bit cutout left (`Operation.bevelsCutEdge`).
+    public var square: [EdgeSpan]? = nil
+    public var blend: Double? = nil
+    public var squareSections: [EdgeSpan] {
+        get { square ?? [] }
+        set { square = newValue.isEmpty ? nil : newValue }
+    }
+    public var blendLength: Double {
+        get { blend ?? 10 }
+        set { blend = newValue }
+    }
     public init() {}
+}
+
+/// A stretch of a part's edge between two clicked points (stock space): the shorter way round the loop nearest `a`.
+public struct EdgeSpan: Codable, Sendable, Equatable, Hashable {
+    public var a: V2
+    public var b: V2
+    public init(a: V2, b: V2) { self.a = a; self.b = b }
 }
 
 public enum TabShape: String, Codable, Sendable, CaseIterable { case rectangular, triangular }
@@ -219,7 +244,23 @@ public struct Operation: Codable, Sendable, Identifiable, Equatable {
         get { vOutline ?? VOutlineSettings() }
         set { vOutline = newValue }
     }
+    /// A V-Bit Outline that bevels an edge a straight-bit cutout has already cut, instead of cutting the part out itself:
+    /// Chamfer top edge, or Bevel through with square sections (the cutout cuts the square stretches, and the bevel runs
+    /// down that wall to the bottom and fades out into them).
+    public var bevelsCutEdge: Bool {
+        kind == .vOutline && (vOutlineSettings.mode == .chamfer || !vOutlineSettings.squareSections.isEmpty)
+    }
     public var tabs = TabSettings()
+    /// Cutout / V-Bit Outline: stop `thickness` above the stock bottom instead of using tabs. The thin skin holds the part
+    /// (tabs leave marks on a visible edge); snap it free and trim. nil: off, or what an older V-Bit Outline had.
+    public var onion: OnionSkin? = nil
+    /// Cutout / V-Bit Outline: points clicked on the part's edges (stock space). When there are any, only the loops
+    /// nearest them are cut, in place of `edges`. nil or empty: every loop `edges` allows.
+    public var edgePicks: [V2]? = nil
+    public var onionSkin: OnionSkin {
+        get { onion ?? OnionSkin(enabled: vOutline?.onionSkin ?? false, thickness: vOutline?.onionSkinThickness ?? 0.2) }
+        set { onion = newValue }
+    }
     public var cutoutFinish: CutoutFinish? = nil
     public var cutoutFinishSettings: CutoutFinish {
         get { cutoutFinish ?? CutoutFinish() }

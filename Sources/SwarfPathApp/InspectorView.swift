@@ -11,9 +11,9 @@ struct InspectorView: View {
             case .stock: StockInspector(model: model)
             case .machine: MachineInspector(model: model)
             case .region(let id):
-                if model.job.regions.contains(where: { $0.id == id }) { RegionInspector(model: model, id: id) } else { placeholder }
+                if model.job.regions.contains(where: { $0.id == id }) { RegionInspector(model: model, id: id).id(id) } else { placeholder }
             case .operation(let id):
-                if model.job.operations.contains(where: { $0.id == id }) { OperationInspector(model: model, id: id) } else { placeholder }
+                if model.job.operations.contains(where: { $0.id == id }) { OperationInspector(model: model, id: id).id(id) } else { placeholder }
             case nil: placeholder
             }
         }
@@ -27,6 +27,62 @@ struct InspectorView: View {
 
 // MARK: Shared controls
 
+/// A number box whose typed value is applied only when you press Return or Tab, or click somewhere else, so a half-typed
+/// value ("", "0", "0.") is never clamped, rewritten or regenerated while you type. Escape puts the current value back.
+/// A change made elsewhere (the stepper, undo) shows at once unless you're part-way through typing.
+struct CommitNumberField: View {
+    let title: String
+    let value: Double
+    var range: ClosedRange<Double> = -.greatestFiniteMagnitude...(.greatestFiniteMagnitude)
+    var digits = 2
+    let commit: (Double) -> Void
+    @State private var text = ""
+    @State private var shown = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(title, text: $text)
+            .focused($focused)
+            .onAppear { show(value) }
+            .onChange(of: value) { _, v in if text == shown { show(v) } }
+            .onChange(of: focused) { _, f in if !f { apply() } }
+            .onSubmit { apply() }
+            .onExitCommand { show(value) }
+            .onDisappear { if text != shown { apply() } }
+    }
+
+    private func format(_ v: Double) -> String {
+        v.formatted(.number.precision(.fractionLength(0...digits)).grouping(.never))
+    }
+
+    private func show(_ v: Double) { text = format(v); shown = text }
+
+    private func apply() {
+        let s = text.trimmingCharacters(in: .whitespaces)
+        guard text != shown else { return }
+        guard let typed = (try? FloatingPointFormatStyle<Double>.number.parseStrategy.parse(s)) ?? Double(s), typed.isFinite else {
+            show(value)  // empty or not a number: keep what was there
+            return
+        }
+        let v = min(max(typed, range.lowerBound), range.upperBound)
+        show(v)
+        if v != value { commit(v) }
+    }
+}
+
+/// Ends typing in a number box when you click anywhere outside it (a button, a picker, the 3D view), so the value is
+/// applied before whatever the click does. Plain AppKit doesn't move focus off a text field for most such clicks.
+enum FieldCommit {
+    @MainActor static func install() {
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
+            guard let w = e.window, let editor = w.firstResponder as? NSTextView, editor.isFieldEditor,
+                  let field = editor.delegate as? NSView else { return e }
+            if !field.bounds.contains(field.convert(e.locationInWindow, from: nil)) { w.makeFirstResponder(nil) }
+            return e
+        }
+    }
+}
+
 struct NumberField: View {
     let title: String
     @Binding var value: Double
@@ -38,8 +94,7 @@ struct NumberField: View {
     var body: some View {
         LabeledContent(title) {
             HStack(spacing: 4) {
-                TextField(title, value: Binding(get: { value }, set: { value = min(max($0, range.lowerBound), range.upperBound) }),
-                          format: .number.precision(.fractionLength(0...digits)))
+                CommitNumberField(title: title, value: value, range: range, digits: digits) { value = $0 }
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(minWidth: 60, maxWidth: 90)
@@ -58,8 +113,10 @@ struct IntField: View {
     var body: some View {
         LabeledContent(title) {
             HStack(spacing: 4) {
-                TextField(title, value: Binding(get: { value }, set: { value = min(max($0, range.lowerBound), range.upperBound) }),
-                          format: .number).labelsHidden().multilineTextAlignment(.trailing).frame(width: 60)
+                CommitNumberField(title: title, value: Double(value), range: Double(range.lowerBound)...Double(range.upperBound), digits: 0) {
+                    value = Int($0.rounded())
+                }
+                .labelsHidden().multilineTextAlignment(.trailing).frame(width: 60)
                 Stepper("", value: $value, in: range).labelsHidden()
             }
         }
@@ -111,8 +168,9 @@ struct ModelInspector: View {
                 HStack {
                     Text("Scale")
                     Spacer()
-                    TextField("Scale", value: Binding(get: { model.job.orientation.scale },
-                                                      set: { v in model.updateJob("Scale") { $0.orientation.scale = v.isFinite ? min(max(v, 0.001), 10000) : 1 } }), format: .number.precision(.fractionLength(0...4)))
+                    CommitNumberField(title: "Scale", value: model.job.orientation.scale, range: 0.001...10000, digits: 4) { v in
+                        model.updateJob("Scale") { $0.orientation.scale = v }
+                    }
                         .labelsHidden().frame(width: 80).multilineTextAlignment(.trailing)
                 }
                 HStack {
@@ -147,7 +205,7 @@ struct ModelInspector: View {
                 HStack {
                     Text("Free Z rotation")
                     Spacer()
-                    TextField("", value: $freeAngle, format: .number).frame(width: 50).multilineTextAlignment(.trailing)
+                    CommitNumberField(title: "", value: freeAngle) { freeAngle = $0 }.frame(width: 50).multilineTextAlignment(.trailing)
                     Text("°")
                     Button("Rotate") { model.rotate(axis: V3(0, 0, 1), degrees: freeAngle) }
                 }
@@ -971,9 +1029,7 @@ struct OperationInspector: View {
         case .cutout:
             Section("Cutout") {
                 NumberField(title: "Cut below stock", value: b(\.throughDepth), step: 0.1, range: 0...5)
-                Picker("Cut", selection: b(\.edges)) {
-                    ForEach(CutEdges.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
+                edgesRows(op)
                 Picker("Direction", selection: b(\.direction)) {
                     Text("Climb").tag(CutDirection.climb)
                     Text("Conventional").tag(CutDirection.conventional)
@@ -1028,24 +1084,27 @@ struct OperationInspector: View {
                 ForEach(VOutlineMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.segmented)
-            Picker("Cut", selection: b(\.edges)) {
-                ForEach(CutEdges.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            }
+            edgesRows(op)
             Picker("Direction", selection: b(\.direction)) {
                 Text("Climb").tag(CutDirection.climb)
                 Text("Conventional").tag(CutDirection.conventional)
             }
             .pickerStyle(.segmented)
             switch v.mode {
+            case .bevel where !v.squareSections.isEmpty:
+                LabeledContent("Bevel", value: String(format: "%.1f° from vertical, %.2f mm wide", op.tool.vAngle / 2, thick * tanH))
+                Text("With square sections, a straight-bit cutout runs first and cuts the edge through. The V-bit then bevels its wall down to the bottom everywhere except the square sections, and that cutout's tabs or onion skin hold the part.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !hasStraightCutout(before: op) {
+                    Label("Needs a straight-bit cutout before it.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Button { model.addStraightCutout(before: op.id) } label: { Label("Add the Straight-Bit Cutout", systemImage: "square.dashed") }
+                }
             case .bevel:
                 NumberField(title: "Cut below stock", value: b(\.throughDepth), step: 0.1, range: 0...5)
-                Toggle("Onion skin instead of tabs", isOn: b(\.vOutlineSettings.onionSkin))
-                if v.onionSkin {
-                    NumberField(title: "Skin", value: b(\.vOutlineSettings.onionSkinThickness), unit: "mm", step: 0.05, range: 0.05...2)
-                }
-                let depth = thick - (v.onionSkin ? v.onionSkinThickness : 0)
+                let onion = op.onionSkin
+                let depth = thick - (onion.enabled ? onion.thickness : 0)
                 LabeledContent("Bevel", value: String(format: "%.1f° from vertical, %.2f mm wide", op.tool.vAngle / 2, max(0, depth) * tanH))
-                Text(v.onionSkin
+                Text(onion.enabled
                      ? "The point follows the outline at the skin's height, so the edge is bevelled from there to the top. Snap the part free and trim the skin."
                      : "The point follows the outline at the bottom of the stock, so the part's bottom face is exact and the edge is bevelled up to the top. Roughing passes stay the finishing allowance outside; the finishing pass takes the bevel in one pass.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -1054,11 +1113,24 @@ struct OperationInspector: View {
                 NumberField(title: "Chamfer depth", value: Binding(get: { v.chamferWidth / tanH },
                                                                   set: { b(\.vOutlineSettings.chamferWidth).wrappedValue = $0 * tanH }),
                             unit: "mm", step: 0.1, range: 0.05...50)
-                Text(String(format: "One pass along the top edge of a part already cut out: the bit's point runs on the wall %.2f mm down, leaving a %.1f° chamfer.", v.chamferWidth / tanH, op.tool.vAngle / 2))
+                Text(String(format: "One pass along the top edge of a part already cut out: the bit's point runs on the wall %.2f mm down, leaving a %.1f° chamfer. It rises over the cutout's tabs and stays above an onion skin.", v.chamferWidth / tanH, op.tool.vAngle / 2))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            LabeledContent("Square sections", value: v.squareSections.isEmpty ? "None" : "\(v.squareSections.count)")
+            HStack {
+                Button { model.mode = .markSquare } label: { Label("Mark by clicking", systemImage: "square") }
+                if !v.squareSections.isEmpty { Button("Clear") { b(\.vOutlineSettings.squareSections).wrappedValue = [] } }
+            }
+            if !v.squareSections.isEmpty {
+                NumberField(title: "Blend length", value: b(\.vOutlineSettings.blendLength), unit: "mm", step: 1, range: 1...100)
+                Text(v.mode == .chamfer
+                     ? "Along a square section the edge is left square; the chamfer fades out smoothly over the blend length on each side."
+                     : "Along a square section the straight bit's wall is left square; the bevel fades out smoothly over the blend length on each side.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        if v.mode == .bevel {
+        if v.mode == .bevel && v.squareSections.isEmpty {
+            tabsSection(op)
             Section("Finishing pass") {
                 Toggle("Rough, then finish", isOn: b(\.cutoutFinishSettings.enabled))
                 if op.cutoutFinishSettings.enabled {
@@ -1092,18 +1164,42 @@ struct OperationInspector: View {
             Text("Sets this operation to the outline only and adds a cutout before it that cuts the holes (pickup and control cavities) with a flat bit, so their walls are straight. With countersinks on, the screw holes are countersunk by this operation.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        if useTabsSection(op) { tabsSection(op) }
     }
 
-    func useTabsSection(_ op: CAMCore.Operation) -> Bool {
-        op.vOutlineSettings.mode == .bevel && !op.vOutlineSettings.onionSkin
+
+    /// An enabled straight-edge profile (not another bevel of a cut edge) runs before `op` on its side.
+    func hasStraightCutout(before op: CAMCore.Operation) -> Bool {
+        guard let i = model.job.operations.firstIndex(where: { $0.id == op.id }) else { return false }
+        return model.job.operations[..<i].contains { $0.enabled && $0.machiningSide == op.machiningSide && $0.kind.cutsProfile && !$0.bevelsCutEdge }
     }
 
+    /// Which loops a cutout or V-bit outline cuts: by kind, or the edges clicked in the viewport.
+    @ViewBuilder func edgesRows(_ op: CAMCore.Operation) -> some View {
+        let picks = op.edgePicks ?? []
+        if picks.isEmpty {
+            Picker("Cut", selection: b(\.edges)) {
+                ForEach(CutEdges.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+        } else {
+            LabeledContent("Cut", value: "\(picks.count) picked edge\(picks.count == 1 ? "" : "s")")
+        }
+        HStack {
+            Button { model.mode = .pickEdges } label: { Label("Pick edges by clicking", systemImage: "hand.point.up.left") }
+            if !picks.isEmpty { Button("Clear") { b(\.edgePicks).wrappedValue = nil } }
+        }
+    }
 
     @ViewBuilder func tabsSection(_ op: CAMCore.Operation) -> some View {
-        Section("Holding tabs") {
+        Section("Holding the part") {
+            Toggle("Onion skin instead of tabs", isOn: b(\.onionSkin.enabled))
+            if op.onionSkin.enabled {
+                NumberField(title: "Skin", value: b(\.onionSkin.thickness), unit: "mm", step: 0.05, range: 0.05...2)
+                Text("Stops this far above the stock bottom all round, with no tabs, so no tab marks on the edge. Snap the part free and trim the skin with a knife.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
             Toggle("Tabs", isOn: b(\.tabs.enabled))
-            if op.tabs.enabled {
+            }
+            if op.tabs.enabled && !op.onionSkin.enabled {
                 if op.tabs.manualPositions.isEmpty {
                     IntField(title: "Tabs per loop", value: b(\.tabs.countPerLoop), range: 1...24)
                 }
