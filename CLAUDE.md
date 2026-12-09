@@ -166,6 +166,10 @@ Three targets share one engine:
   fields Optional with a computed accessor, as `Job.testCut` / `testCutSettings` do, and add a back-compat
   decode test like `offByDefaultAndOldProjectsStillOpen`.
 - Never write to a user's source STL.
+- Curved walls must come out smooth on the machine: any new profile or wall path goes through `refine` (see "Exact
+  walls"). The user notices jerky curves on real cuts, and both the cutout and V-bit outline once had them.
+- Changes affecting what reaches the machine (links, retracts, plunges, safe height) need a thought about the
+  real cut: the user probes Z on the stock top and runs the files unattended.
 
 ## Running the app during development
 

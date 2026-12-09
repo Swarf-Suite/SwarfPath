@@ -134,8 +134,38 @@ V-Bit Outline, countersinks and the PVC material are in. Loose ends:
   cutout of just the square stretches (a partial loop) would save cutting time and keep the part held by uncut stock.
 - **Countersinks need round holes.** Slots and odd shapes are left alone; a countersink at a hand-placed point isn't possible yet.
 - **Air blast (M7/M8)** per operation would help clear plastic chips.
+- **Countersink depths.** On the first pickguard test, not every countersunk hole seemed to come out at the same depth.
+  The user will check on the machine; confirm in the exported files that every countersink plunges to the same Z
+  (they are measured from the stock top, and their dip into the spoilboard is intended).
+- **Why it's built this way** (keep when changing it): pickup and other large internal holes are cut with a straight
+  bit, and the V-bit only chamfers; the plan cuts every straight edge first so the chamfer can fade into square
+  sections cleanly. A 90° 2-flute bit is what the user can buy, so `meltsWhenRubbing` materials slow the spindle
+  before raising the feed. Onion skin is shared by Cutout and V-Bit Outline (both modes).
+
+## Safe height and links
+
+- **Safe height defaults to 5 mm above the stock top** (`Job.safeHeight`), and links between cuts clear the stock top
+  by it. This came from a real cut where a link dragged through the top of the material after probing Z on it. Any
+  new link or retract logic must keep that clearance; never lift less than the stock needs.
+
+## Spoilboard / stock surface mapping (idea, not started)
+
+Discussed and deliberately not built yet. Probe a grid (`G38.2`, 20–30 mm spacing), interpolate bilinearly, and
+add the height to Z **while streaming**, so SwarfPath's files stay untouched. That makes it mainly SwarfGRBL's job
+(see its roadmap). Notes from the discussion:
+- Long moves must be split into 2–3 mm pieces and arcs turned into lines, or the correction misses dips.
+- Touch plates need a conductive surface: a 3D touch probe, probing the spoilboard before the stock goes down, or
+  foil tape. Engraving, V-carving and chamfers should follow the stock top; through-cuts care about the spoilboard.
+- Safety: refuse to cut on a failed probe, a correction over ~2 mm, or outside the probed area; drop the map when
+  the stock or Z zero changes.
+- Cheaper first steps: a "flatness check" that probes a few points and reports the variation, or a one-click
+  "Surface the spoilboard" facing job. On the WorkBee, RRF already has `M557` / `G29` mesh compensation.
 
 ## App
+
+- **Number fields commit on Return, Tab or focus loss**, not per keystroke: live regeneration on every keystroke
+  fought the user while they cleared a field to type a new value (and some fields reject 0). Keep new numeric
+  fields on the same pattern.
 
 - **Auto Plan on the machine.** Run an Auto Plan job with a rest pass (e.g. the slotted neck board: 1/4" clearing, 1/8"
   rest) on the FoxAlien as a SwarfGRBL file group, and check the run-time estimate against the real time.
