@@ -261,6 +261,18 @@ public struct Operation: Codable, Sendable, Identifiable, Equatable {
         get { onion ?? OnionSkin(enabled: vOutline?.onionSkin ?? false, thickness: vOutline?.onionSkinThickness ?? 0.2) }
         set { onion = newValue }
     }
+    /// Cutout: makes the part smaller than the model by this much on every side (mm), for an inlay or cover that has to fit
+    /// a pocket cut from the same model. The finished wall is the exact inward offset of the outline (holes grow by the
+    /// same amount), so straight edges stay straight and curves keep their shape. nil: 0, as older projects had it.
+    public var shrink: Double? = nil
+    /// The cutout's shrink, 0 for every other operation or an unusable value.
+    public var partShrink: Double {
+        get { kind == .cutout ? (shrink.map { $0.isFinite ? max(0, $0) : 0 } ?? 0) : 0 }
+        set { shrink = newValue > 0 ? newValue : nil }
+    }
+    /// How far a profile's finished wall sits outside the model outline (mm): the XY stock to leave, less the shrink.
+    /// Negative for a shrunk cutout, whose wall is inside the outline.
+    public var profileLeaveXY: Double { stockToLeaveXY - partShrink }
     public var cutoutFinish: CutoutFinish? = nil
     public var cutoutFinishSettings: CutoutFinish {
         get { cutoutFinish ?? CutoutFinish() }

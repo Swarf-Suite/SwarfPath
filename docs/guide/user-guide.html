@@ -306,6 +306,13 @@ open build/SwarfPath.app</pre>
   <p>The finishing pass doesn't stop on the finished edge. Stopping and lifting there would leave a small mark where the cut ends.
     Instead, after its last lap it carries on a few millimetres past where the lap ended, easing away from the part by the 0.5 mm it just
     removed, into the slot the roughing passes already cut. It lifts out from there.</p>
+  <h3>Inlays and covers that fit a pocket</h3>
+  <p>To cut a pocket and, from the same model, a part that drops into it, set <b>Shrink part (each side)</b> (Fit) on the part's cutout.
+    Every edge moves in by that much: with 0.25 mm the part comes out 0.5 mm smaller in length and width than the model, and any holes in it
+    0.5 mm larger. The wall is an exact offset of the outline, so straight edges stay straight, outside corners stay sharp and curves keep their shape.
+    Inside corners still take the bit's radius, as they always do. The most you can shrink is just under the bit's radius (2.98 mm for a 6 mm bit).
+    The thickness isn't changed. The simulation doesn't count the shrunk band as gouges, but anything cut deeper still is.
+    A V-bit chamfer after a shrunk cutout still follows the model's outline, so it warns you.</p>
   <h3>Wide trench for chip clearance</h3>
   <p>Off by default. In a deep cut the slot is only as wide as the cutter, so chips pack in, get cut again and heat the bit.
     Tick <b>Wide trench</b> (Chip clearance) and every roughing level is cut twice: first a pass further out from the part,

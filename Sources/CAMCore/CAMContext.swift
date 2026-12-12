@@ -546,6 +546,13 @@ public final class CAMContext: @unchecked Sendable {
         for v in numbers where !v.isFinite {
             throw bad("one of the settings is not a valid number.")
         }
+        if op.partShrink > 0 {
+            // The finished wall is traced from the distance outside the outline, so the cutter's centre must stay outside it.
+            let most = profileOffset(op) + max(0, op.stockToLeaveXY) - Self.minProfileOffset
+            guard profileOffset(op) + op.profileLeaveXY >= Self.minProfileOffset - 1e-9 else {
+                throw bad(String(format: "a Ø%g mm bit can make the part smaller by at most %.2f mm on each side. Use a larger bit, or a smaller shrink.", t.diameter, most))
+            }
+        }
         if let r = op.restFrom, op.kind.supportsRest {
             let sizes: [Double] = [r.diameter, r.cornerRadius, r.vAngle, r.tipDiameter, r.shankDiameter, r.fluteLength]
             let maxDiameter: Double = 2 * (CAMContext.maxGridMargin - 4)

@@ -1357,7 +1357,7 @@ final class ProjectModel: ObservableObject {
             [(try? enc.encode(c.tool)) ?? Data(), (try? enc.encode(c.tabs)) ?? Data(), (try? enc.encode(c.cutoutFinish)) ?? Data(),
              (try? enc.encode(c.cutoutTrench)) ?? Data(),
              (try? enc.encode(c.edgePicks)) ?? Data(), (try? enc.encode(c.onion)) ?? Data(),
-             Data("\(c.stockToLeaveXY)|\(c.edges)|\(c.direction)".utf8)].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "|")
+             Data("\(c.stockToLeaveXY)|\(c.partShrink)|\(c.edges)|\(c.direction)".utf8)].map { String(decoding: $0, as: UTF8.self) }.joined(separator: "|")
         }.joined(separator: "#")
     }
 

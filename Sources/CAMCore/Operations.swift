@@ -812,7 +812,7 @@ extension CAMContext {
         all.edgePicks = nil
         all.edges = .all
         all.vOutline?.countersink = false
-        let off = profileOffset(op) + op.stockToLeaveXY
+        let off = profileOffset(op) + op.profileLeaveXY
         let shown = profileLoops(all, extra: Self.minProfileOffset - off)
         let cut = cutoutLoops(op)
         let cutIdx = Set(cut.compactMap { l in l.points.first.flatMap { Self.nearestLoop(shown, to: $0, within: off + 1) } })
@@ -848,7 +848,7 @@ extension CAMContext {
     }
 
     func profileLoops(_ op: Operation, extra: Double = 0) -> [Loop] {
-        let r = Float(profileOffset(op) + op.stockToLeaveXY + extra)
+        let r = Float(profileOffset(op) + op.profileLeaveXY + extra)
         let edges = op.edges
         let sunk = countersinkHoles(op)
         let area = profileArea(op)
@@ -956,6 +956,9 @@ extension CAMContext {
             return f > op.cutting.feed + 1 ? f : nil
         }()
         var restCutoutWarning: String? = nil
+        if chamfer, let h = holdingCutout(op), h.partShrink > 0 {
+            restCutoutWarning = String(format: "%@ makes the part %g mm smaller on each side, but this chamfer follows the model's outline, so it runs %g mm off the cut edge.", h.name, h.partShrink, h.partShrink)
+        }
         let zTop = stockTop
         let zBot = cutoutBottom(op)
         var roughZ = op.tool.passLevels(top: zTop, bottom: zBot, stepdown: op.cutting.stepdown)
@@ -964,8 +967,8 @@ extension CAMContext {
         // both sides (the skin on the wall, a sliver on the waste side): it ramps down through that full height once.
         if let ref = restReference(op), ref.kind == .cutout {
             let refBot = cutoutBottom(ref)
-            let mine = max(0, op.stockToLeaveXY) + (finishing ? allowance : 0)
-            let refIn = max(0, ref.stockToLeaveXY), refOut = refIn + ref.tool.diameter + ref.trenchExtra
+            let mine = max(0, op.stockToLeaveXY) - op.partShrink + (finishing ? allowance : 0)
+            let refIn = max(0, ref.stockToLeaveXY) - ref.partShrink, refOut = refIn + ref.tool.diameter + ref.trenchExtra
             let maxBite = 1.0
             let fits = refIn - mine <= maxBite + 1e-9 && mine + op.tool.diameter + op.trenchExtra - refOut <= maxBite + 1e-9
             if refBot > zBot + 1e-6 && fits {
@@ -985,7 +988,7 @@ extension CAMContext {
             tabs = h.tabs
             tabTop = h.tabs.height + 0.1
             anchors = tabAnchors(h, finishLoops: cutoutLoops(h))
-            tabSnapExtra = max(0, profileOffset(h) + h.stockToLeaveXY - profileOffset(op))
+            tabSnapExtra = max(0, profileOffset(h) + h.profileLeaveXY - profileOffset(op))
         }
         // Square sections: the chamfer fades out over the blend length into each one, its point rising along the wall
         // to the top surface, and lifts clear along it.
@@ -1199,7 +1202,7 @@ extension CAMContext {
         tp.notes += notes
         tp.warnings += extraWarnings
         if let w = restCutoutWarning { tp.warnings.append(w) }
-        if vOut != nil { tp.engraveMask = bevelMask(tp) }
+        if vOut != nil { tp.engraveMask = bevelMask(tp) } else if op.partShrink > 0 { tp.engraveMask = shrinkMask(tp, shrink: op.partShrink) }
         if op.kind == .cutout && op.tool.kind == .vBit {
             tp.warnings.append("A cutout keeps a V-bit's centre a full radius off the part, so its point runs outside the outline and the part comes out oversize. Use a V-Bit Outline operation to put the point on the outline.")
         }
@@ -1294,6 +1297,18 @@ extension CAMContext {
 }
 
 extension CAMContext {
+    /// Cells a shrunk cutout cuts away from the model on purpose, for `StockSimulator.analyze(engraved:)`: those the
+    /// cutter sweeps that lie no deeper inside the outline than the shrink (plus a cell for the grid). A cut any deeper
+    /// still counts as a gouge.
+    func shrinkMask(_ tp: Toolpath, shrink: Double) -> Grid2D {
+        var m = bevelMask(tp)
+        let h = heights
+        let depth = DistanceTransform.distance(width: h.width, height: h.height, res: h.res) { h.data[$0] <= Grid2D.none / 2 }
+        let band = Float(shrink + 1.5 * h.res)
+        for i in m.data.indices where m.data[i] > 0.5 && depth[i] > band { m.data[i] = 0 }
+        return m
+    }
+
     /// Cells a V-Bit Outline's cone sweeps, for `StockSimulator.analyze(engraved:)`: the bevel and countersinks cut into the
     /// model's vertical walls on purpose, so the simulation shouldn't call them gouges. (The tests check the cone itself.)
     func bevelMask(_ tp: Toolpath) -> Grid2D {

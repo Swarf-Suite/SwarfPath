@@ -1036,6 +1036,15 @@ struct OperationInspector: View {
                 }
                 .pickerStyle(.segmented)
             }
+            Section("Fit") {
+                let most = max(0, op.tool.radius + max(0, op.stockToLeaveXY) - 0.02)
+                NumberField(title: "Shrink part (each side)", value: b(\.partShrink), step: 0.05,
+                            range: 0...(floor(most * 100) / 100))
+                Text(op.partShrink > 0
+                     ? String(format: "Every edge moves %g mm in, so the part comes out %g mm smaller in length and width than the model (holes %g mm larger). Curves keep their shape. Use it for an inlay or cover that has to drop into a pocket cut from the same model.", op.partShrink, 2 * op.partShrink, 2 * op.partShrink)
+                     : "Makes the part smaller than the model by this much on every side, for an inlay or cover that has to fit a pocket cut from the same model.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Section("Finishing pass") {
                 Toggle("Rough, then finish", isOn: b(\.cutoutFinishSettings.enabled))
                 if op.cutoutFinishSettings.enabled {

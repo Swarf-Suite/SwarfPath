@@ -84,7 +84,9 @@ Three targets share one engine:
      bottom" (`cutoutBottom`).
    - **Profiles.** Cutout and `.vOutline` (V-Bit Outline: bevel through or chamfer top edge) share `cutout()` and `cutsProfile`.
      `profileOffset(op)` is the cutter's centre offset from the outline (the radius for a cutout; for a V-bit, the point on the
-     outline at `cutoutBottom`). `Operation.edges` (`CutEdges`, replacing `cutHoles`) picks outline, holes or both.
+     outline at `cutoutBottom`); the finished wall sits `profileLeaveXY` outside the outline (XY stock to leave less a
+     cutout's `partShrink`, which makes inlays: negative when shrunk, and `shrinkMask` tells the simulation the band is
+     intended). `Operation.edges` (`CutEdges`, replacing `cutHoles`) picks outline, holes or both.
      Countersink.swift adds optional countersinks on small round holes; their planned dips into the spoilboard skip the
      below-stock warning.
    - **Feeds and speeds** (FeedsCalculator.swift) come from a chip-load table for MDF, scaled by material and bit, and

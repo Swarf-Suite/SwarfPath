@@ -33,6 +33,7 @@ func usage(_ reason: String? = nil) -> Never {
                             closest to <mm> that cuts only what the larger tool couldn't reach
       --trench <x>          cutouts rough a slot <x> times the tool diameter wide (e.g. 1.5) so chips clear
       --trench-feed <x>     feed of the trench's second pass, the one next to the part, as a multiple (default 1.25)
+      --shrink <mm>         cutouts make the part this much smaller on every side (an inlay that fits a pocket)
       --test-cut [c,p,d]    test-cut mode: cutouts c mm deep, pockets and carving p mm, holes d mm
                             (default 8,4,4 for 9 mm MDF); output files are marked _TEST
     """)
@@ -68,6 +69,7 @@ var opsList: [(OperationKind, MachiningSide)]? = nil
 var restDiameter: Double? = nil
 var trenchFactor: Double? = nil
 var trenchFeed: Double? = nil
+var shrink: Double? = nil
 var simulate = false
 var layFlat = false
 var pngPath: String? = nil
@@ -148,6 +150,9 @@ while i < args.count {
     case "--trench-feed":
         guard let f = Double(next()), f.isFinite, CutoutTrench.innerFeedRange.contains(f) else { usage("--trench-feed needs a multiple from 1 to 2") }
         trenchFeed = f
+    case "--shrink":
+        guard let f = Double(next()), f.isFinite, f >= 0 else { usage("--shrink needs a distance in mm (0 or more)") }
+        shrink = f
     case "--rest":
         guard let d = Double(next()), d.isFinite, d > 0 else { usage("--rest needs a tool diameter in mm") }
         restDiameter = d
@@ -204,6 +209,9 @@ do {
             job.operations[k].cutoutTrenchSettings.widthFactor = f
             if let x = trenchFeed { job.operations[k].cutoutTrenchSettings.innerFeed = x }
         }
+    }
+    if let s = shrink {
+        for k in job.operations.indices where job.operations[k].kind == .cutout { job.operations[k].partShrink = s }
     }
     if let d = restDiameter, let small = library.closest(kind: .flat, diameter: d) {
         var ops: [CAMCore.Operation] = []

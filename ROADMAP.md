@@ -142,6 +142,17 @@ V-Bit Outline, countersinks and the PVC material are in. Loose ends:
   sections cleanly. A 90° 2-flute bit is what the user can buy, so `meltsWhenRubbing` materials slow the spindle
   before raising the feed. Onion skin is shared by Cutout and V-Bit Outline (both modes).
 
+## Cutout shrink (inlays)
+
+Cutout "Shrink part (each side)" (`Operation.shrink` / `partShrink`, `profileLeaveXY`) is in. Loose ends:
+
+- **Try a real inlay**: pocket and shrunk cutout from one model, and check the fit. The shrink is per side by the user's
+  decision (0.5 means a 0.5 mm gap all round the perimeter), and one value for every edge, never separate X/Y, so the
+  shape is kept.
+- **V-bit chamfer after a shrunk cutout** still follows the model's outline (it warns). Following the shrunk wall needs a
+  chamfer centre inside the outline, which the outside-only silhouette distance field can't trace.
+- **Thickness** isn't shrunk; a cover that must sit flush in a pocket relies on the pocket's depth.
+
 ## Safe height and links
 
 - **Safe height defaults to 5 mm above the stock top** (`Job.safeHeight`), and links between cuts clear the stock top
